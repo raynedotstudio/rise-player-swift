@@ -1,0 +1,237 @@
+import AppKit
+import ImageIO
+import QuickLookThumbnailing
+
+/// The covers of songs and the stills of videos, read once and kept small.
+final class Artwork: @unchecked Sendable {
+    static let shared = Artwork()
+    private let pictures = NSCache<NSString, NSImage>()
+    private let lock = NSLock()
+    private var without: Set<String> = []
+    private var accents: [String: NSColor?] = [:]
+    private let reading: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    private init() {
+        followPlan()
+        NotificationCenter.default.addObserver(forName: .settingChanged, object: "App.Performance", queue: .main) { _ in Artwork.shared.followPlan() }
+    }
+
+    private func followPlan() { pictures.totalCostLimit = Performance.plan.coverBytes }
+
+    /// The covers are read again where they are shown next.
+    func forgetAll() {
+        pictures.removeAllObjects()
+        forgetMissing()
+    }
+
+    private func key(_ path: String, _ large: Bool) -> String { (large ? "L" : "S") + path }
+
+    /// The picture if it is at hand, so that a list scrolls without a flash.
+    func ready(_ path: String, large: Bool = false) -> NSImage? { pictures.object(forKey: key(path, large) as NSString) }
+
+    fileprivate func keptPicture(_ key: String) -> NSImage? { pictures.object(forKey: key as NSString) }
+    fileprivate func keep(_ picture: NSImage, _ key: String) {
+        pictures.setObject(picture, forKey: key as NSString, cost: Int(picture.size.width * picture.size.height * 4))
+    }
+
+    func picture(for path: String, large: Bool = false) async -> NSImage? {
+        let key = key(path, large)
+        if let known = pictures.object(forKey: key as NSString) { return known }
+        if let cover = Outside.shared.cover(of: path) { return cover }
+        if lock.withLock({ without.contains(key) }) { return nil }
+        let pixels = large ? 1200 : 400
+        let found: NSImage?
+        if OnlineArtwork.has(path) {
+            found = await OnlineArtwork.data(of: path, pixels: pixels).flatMap { Self.shrink($0, to: pixels) }
+        } else if path.contains("://") {
+            return nil
+        } else if Core.isVideo(path) {
+            let kept = large ? nil : PictureStore.file(for: path, video: true)
+            if let picture = kept.flatMap(PictureStore.read) {
+                found = picture
+            } else {
+                found = await still(path, pixels)
+                if let kept, let found { PictureStore.write(found, to: kept) }
+            }
+        } else {
+            found = await onQueue {
+                let kept = large ? nil : PictureStore.file(for: path, video: false)
+                if let picture = kept.flatMap(PictureStore.read) { return picture }
+                let picture = Self.cover(path).flatMap { Self.shrink($0, to: pixels) }
+                if let kept, let picture { PictureStore.write(picture, to: kept) }
+                return picture
+            }
+        }
+        if let found {
+            pictures.setObject(found, forKey: key as NSString, cost: Int(found.size.width * found.size.height * 4))
+        } else {
+            lock.withLock { _ = without.insert(key) }
+        }
+        return found
+    }
+
+    /// The file has another cover now.
+    func forget(_ path: String) {
+        lock.withLock {
+            accents[path] = nil
+            without.subtract([key(path, true), key(path, false)])
+        }
+        for large in [true, false] { pictures.removeObject(forKey: key(path, large) as NSString) }
+    }
+
+    /// Files may have been given covers since.
+    func forgetMissing() { lock.withLock { without = [] } }
+
+    /// The colour the core picks from a cover.
+    func accent(of path: String) async -> NSColor? {
+        if let known = lock.withLock({ accents[path] }) { return known }
+        let online = OnlineArtwork.has(path) ? await OnlineArtwork.data(of: path, pixels: 400) : nil
+        let colour: NSColor? = await onQueue {
+            guard !Core.isVideo(path), let cover = online ?? Self.cover(path),
+                  let number = (try? Core.call("colour.ofPlaying", body: cover)).flatMap(Core.object) as? NSNumber
+            else { return nil }
+            return NSColor(rgb: number.intValue)
+        }
+        lock.withLock { accents[path] = .some(colour) }
+        return colour
+    }
+
+    private func onQueue<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { answer in reading.addOperation { answer.resume(returning: work()) } }
+    }
+
+    private static func cover(_ path: String) -> Data? {
+        var tags = RiseBuffer(), art = RiseBuffer()
+        if rise_media_read_tags(path, true, &tags, &art) == 0 {
+            _ = Core.take(tags)
+            let data = Core.take(art)
+            if !data.isEmpty { return data }
+        }
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+        for name in ["cover.jpg", "cover.png", "folder.jpg", "front.jpg"] {
+            if let data = try? Data(contentsOf: folder.appendingPathComponent(name)) { return data }
+        }
+        return nil
+    }
+
+    static func shrink(_ data: Data, to pixels: Int) -> NSImage? {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: pixels,
+                                        kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
+    private func still(_ path: String, _ pixels: Int) async -> NSImage? {
+        let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: pixels, height: pixels),
+                                                   scale: 1, representationTypes: .thumbnail)
+        return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
+    }
+}
+
+/// Small copies of covers and stills on the disk, for the kinds the listener has kept. They are where the core
+/// looks when it clears them.
+enum PictureStore {
+    private static let folders: (covers: String, stills: String) = {
+        // A test keeps its own, away from the listener's.
+        if ProcessInfo.processInfo.environment["RISE_DATA_DIR"] == nil,
+           let known = (try? Core.call("pictures.folders")).flatMap(Core.object) as? [String: String], let small = known["small"], let videos = known["videos"] {
+            return (small, videos)
+        }
+        return (Folders.cache + "/artwork/small", Folders.cache + "/thumbnails")
+    }()
+
+    /// Where the picture of a file is kept. Another version of the file has another place.
+    static func file(for path: String, video: Bool) -> String? {
+        guard Settings.shared.bool(video ? "Library.Cache.VideoThumbnails" : "Library.Cache.AlbumArt"),
+              let facts = try? FileManager.default.attributesOfItem(atPath: path), let changed = facts[.modificationDate] as? Date else { return nil }
+        // FNV-1a, as Swift's own hashes are others each time the app starts.
+        let hash = "\(path)|\(changed.timeIntervalSince1970)|\(facts[.size] ?? 0)".utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+        return (video ? folders.stills : folders.covers) + "/mac-" + String(hash, radix: 16) + ".jpg"
+    }
+
+    static func read(_ file: String) -> NSImage? {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: file)) else { return nil }
+        return Artwork.shrink(data, to: 400)
+    }
+
+    static func write(_ picture: NSImage, to file: String) {
+        guard let image = picture.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return }
+        let url = URL(fileURLWithPath: file)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
+// MARK: Cards
+
+extension Artwork {
+    private static func key(_ item: GridItem) -> String? { item.picture ?? (item.collage.isEmpty ? item.art : "collage:" + item.collage.joined(separator: "|")) }
+
+    func ready(_ item: GridItem) -> NSImage? {
+        guard let key = Self.key(item) else { return nil }
+        return ready(key)
+    }
+
+    /// What a card shows: a picture somebody chose, the covers of what is in it, or its own cover.
+    func picture(for item: GridItem) async -> NSImage? {
+        if let chosen = item.picture { return await file(chosen) }
+        guard !item.collage.isEmpty else { return await item.art.asyncMap { await self.picture(for: $0) } ?? nil }
+        return await collage(item.collage)
+    }
+
+    /// A picture file, which is not a song with one in it.
+    func file(_ path: String, large: Bool = false) async -> NSImage? {
+        let key = (large ? "L" : "S") + path
+        if let known = keptPicture(key) { return known }
+        let found = await Task.detached { (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { Artwork.shrink($0, to: large ? 1200 : 400) } }.value
+        if let found { keep(found, key) }
+        return found
+    }
+
+    /// Four covers in a square, or the first when there are fewer that differ.
+    func collage(_ paths: [String]) async -> NSImage? {
+        let key = "Scollage:" + paths.joined(separator: "|")
+        if let known = keptPicture(key) { return known }
+        var found: [NSImage] = []
+        for path in paths where found.count < 4 {
+            if let picture = await picture(for: path) { found.append(picture) }
+        }
+        guard found.count == 4 else {
+            if let first = found.first { keep(first, key) }
+            return found.first
+        }
+        let pictures = found
+        let made: NSImage = await Task.detached {
+            let side = 200
+            let context = CGContext(data: nil, width: side * 2, height: side * 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            for (place, picture) in pictures.enumerated() {
+                guard let image = picture.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
+                let square = CGRect(x: place % 2 * side, y: (1 - place / 2) * side, width: side, height: side)
+                let scale = max(CGFloat(side) / CGFloat(image.width), CGFloat(side) / CGFloat(image.height))
+                let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+                context.saveGState()
+                context.clip(to: square)
+                context.draw(image, in: CGRect(x: square.midX - size.width / 2, y: square.midY - size.height / 2, width: size.width, height: size.height))
+                context.restoreGState()
+            }
+            return NSImage(cgImage: context.makeImage()!, size: NSSize(width: side * 2, height: side * 2))
+        }.value
+        keep(made, key)
+        return made
+    }
+}
+
+private extension Optional {
+    func asyncMap<T>(_ work: (Wrapped) async -> T) async -> T? {
+        guard let self else { return nil }
+        return await work(self)
+    }
+}

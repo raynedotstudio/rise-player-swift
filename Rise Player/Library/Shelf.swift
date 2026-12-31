@@ -1,0 +1,139 @@
+import AppKit
+
+/// Cards that scroll sideways under a title. Only those in view are made.
+final class Shelf: NSView, NSCollectionViewDataSource {
+    enum Style { case card, round, wide, songs }
+    private static let cell = NSUserInterfaceItemIdentifier("cell")
+    let title: String
+    let height: CGFloat
+    private let style: Style
+    private var items: [GridItem]
+    private let grid = NSCollectionView()
+    private let scroll = ShelfScroll()
+
+    /// How high one is. Without cards it is a title with its buttons.
+    static func height(_ style: Style, _ count: Int) -> CGFloat {
+        guard count > 0 else { return 52 }
+        return 52 + size(style).height * (style == .songs ? CGFloat(min(count, 4)) : 1) + 10
+    }
+
+    private static func size(_ style: Style) -> NSSize {
+        switch style {
+        case .card, .round: NSSize(width: 150, height: 200)
+        case .wide: NSSize(width: 250, height: 191)
+        case .songs: NSSize(width: 320, height: 56)
+        }
+    }
+
+    init(_ title: String, _ items: [GridItem], _ style: Style = .card, beside: [NSView] = [], more: (() -> Void)? = nil) {
+        self.title = title
+        self.style = style
+        self.items = items
+        height = Self.height(style, items.count)
+        super.init(frame: .zero)
+        let words = label(title, 18, .semibold)
+        words.setAccessibilityRole(.init(rawValue: "AXHeading"))
+        words.setContentCompressionResistancePriority(.init(400), for: .horizontal)
+        let start = stack(.horizontal, 14, [words] + beside), end = stack(.horizontal, 8, [])
+        if let more {
+            let button = ActionButton(title: "Show All", image: nil, handler: more)
+            button.isBordered = false
+            button.contentTintColor = .controlAccentColor
+            button.setAccessibilityLabel("Show all of \(title)")
+            end.addArrangedSubview(button)
+        }
+        add(start, end)
+        activate(start.centerYAnchor.constraint(equalTo: topAnchor, constant: 29), start.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28),
+                 end.centerYAnchor.constraint(equalTo: start.centerYAnchor), end.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28),
+                 start.trailingAnchor.constraint(lessThanOrEqualTo: end.leadingAnchor, constant: -12))
+        guard !items.isEmpty else { return }
+        if items.count > 1 { end.addArrangedSubview(ShelfArrows { [weak scroll] in scroll }) }
+
+        let layout = NSCollectionViewFlowLayout()
+        layout.scrollDirection = .horizontal
+        layout.itemSize = Self.size(style)
+        layout.minimumLineSpacing = style == .songs ? 8 : 18
+        layout.minimumInteritemSpacing = 0
+        layout.sectionInset = NSEdgeInsets(top: 0, left: style == .songs ? 22 : 28, bottom: 0, right: 28)
+        grid.collectionViewLayout = layout
+        grid.backgroundColors = [.clear]
+        grid.dataSource = self
+        grid.register(CardItem.self, forItemWithIdentifier: Self.cell)
+        grid.setAccessibilityLabel(title)
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.automaticallyAdjustsContentInsets = false
+        // The layout complains about a height that is not there yet.
+        scroll.frame = NSRect(x: 0, y: 0, width: 800, height: height - 62)
+        grid.frame = scroll.bounds
+        scroll.documentView = grid
+        add(scroll)
+        activate(scroll.topAnchor.constraint(equalTo: topAnchor, constant: 52), scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+                 scroll.trailingAnchor.constraint(equalTo: trailingAnchor), scroll.heightAnchor.constraint(equalToConstant: height - 62))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// The place it is scrolled to, for one that takes over from another.
+    var along: CGFloat {
+        get { pending ?? scroll.contentView.bounds.minX }
+        set {
+            pending = newValue > 0 ? newValue : nil
+            needsLayout = true
+        }
+    }
+    private var pending: CGFloat?
+
+    override func layout() {
+        super.layout()
+        guard let to = pending, window != nil, bounds.width > 0, !items.isEmpty else { return }
+        // It has no length to scroll along until the cards are placed.
+        DispatchQueue.main.async { [self] in
+            guard pending != nil else { return }
+            pending = nil
+            scroll.layoutSubtreeIfNeeded()
+            let most = max((grid.collectionViewLayout?.collectionViewContentSize.width ?? 0) - scroll.contentView.bounds.width, 0)
+            scroll.contentView.scroll(to: NSPoint(x: min(to, most), y: 0))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
+        let item = collectionView.makeItem(withIdentifier: Self.cell, for: path) as! CardItem
+        item.card.show(items[path.item], [.card: .card, .round: .round, .wide: .wide, .songs: .row][style]!)
+        return item
+    }
+
+    /// Lets the page scroll when the wheel turns up or down over it.
+    private final class ShelfScroll: NSScrollView {
+        /// The collection asks for one, which would cover the words under the cards.
+        override var hasHorizontalScroller: Bool {
+            get { false }
+            set { super.hasHorizontalScroller = false }
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) { nextResponder?.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+        }
+    }
+}
+
+/// Two shelves on one line, the first only as wide as its one card.
+final class Highlights: NSView {
+    let height: CGFloat
+
+    init(_ first: Shelf, _ second: Shelf) {
+        height = max(first.height, second.height)
+        super.init(frame: .zero)
+        add(first, second)
+        activate(first.topAnchor.constraint(equalTo: topAnchor), first.leadingAnchor.constraint(equalTo: leadingAnchor), first.widthAnchor.constraint(equalToConstant: 206),
+                 first.heightAnchor.constraint(equalToConstant: first.height), second.topAnchor.constraint(equalTo: topAnchor), second.heightAnchor.constraint(equalToConstant: second.height),
+                 second.leadingAnchor.constraint(equalTo: first.trailingAnchor, constant: -10), second.trailingAnchor.constraint(equalTo: trailingAnchor))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}

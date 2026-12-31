@@ -1,0 +1,219 @@
+import AppKit
+import Combine
+
+/// A page of the hub. It is told when what it shows may have changed.
+class PageViewController: NSViewController {
+    /// Room left at the end for the media bar.
+    var bottomInset: CGFloat = 0
+    func reload() {}
+    /// The same things are to be drawn another way.
+    func looksChanged() {}
+    /// Where the listener had got to, for coming back.
+    var offset: CGFloat {
+        get { 0 }
+        set {}
+    }
+    /// How it is sorted and shown, for the View menu.
+    var arrangement: Arrangement? { nil }
+    /// The groups there are to go to.
+    var jumps: Jumps? { nil }
+    /// What the window takes on while this page is open.
+    var glaze: NSColor? { didSet { if glaze != oldValue { glazeChanged() } } }
+    var glazeChanged: () -> Void = {}
+    /// Light or dark to suit the cover, where the listener wants that.
+    var suited: NSAppearance? { didSet { if suited != oldValue { glazeChanged() } } }
+}
+
+final class ContentViewController: NSViewController {
+    private(set) var page: PageViewController?
+    private var offsets: [Page: CGFloat] = [:]
+    private var shown: Page?
+    private let tint = FillView()
+    private var follow: Set<AnyCancellable> = []
+    var isEmpty: Bool { page == nil }
+    var barShown = false { didSet { page?.bottomInset = inset } }
+    /// Where the page can be seen: beside the sidebar, and beside a panel that is pinned.
+    let room = NSLayoutGuide()
+    private var pageEnd: NSLayoutConstraint!
+    /// What a pinned panel takes of the width.
+    var sideInset: CGFloat = 0 { didSet { if sideInset != oldValue { pageEnd.constant = -sideInset } } }
+    private var inset: CGFloat { barShown ? MediaBar.height + 32 : 16 }
+
+    override func loadView() {
+        view = NSView()
+        view.add(tint)
+        tint.fill(view)
+        view.addLayoutGuide(room)
+        pageEnd = room.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        activate(room.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), pageEnd, room.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), room.bottomAnchor.constraint(equalTo: view.bottomAnchor))
+        let centre = NotificationCenter.default
+        let changes = [centre.publisher(for: .libraryChanged), centre.publisher(for: .playlistsChanged), centre.publisher(for: .recentChanged)]
+        Publishers.MergeMany(changes).debounce(for: .milliseconds(150), scheduler: RunLoop.main).sink { [weak self] _ in self?.page?.reload() }.store(in: &follow)
+        let settings = centre.publisher(for: .settingChanged).receive(on: RunLoop.main).compactMap { $0.object as? String }
+        settings.filter { $0.hasPrefix("Privacy.") || $0.hasPrefix("Internet.") || $0 == "Library.SourceFilter" }
+            .debounce(for: .milliseconds(50), scheduler: RunLoop.main).sink { [weak self] _ in self?.page?.reload() }.store(in: &follow)
+        // A theme sets many at once, and one drawing does for all of them.
+        settings.filter { $0.hasPrefix("Look.") || $0.hasPrefix("Hub.WindowGlaze") || ["Hub.TitleIcon", "Hub.ButtonsBesideTitle", "Player.AdaptiveAppTheme", "Player.AccentColour"].contains($0) }
+            .debounce(for: .milliseconds(30), scheduler: RunLoop.main).sink { [weak self] _ in
+                self?.page?.looksChanged()
+                self?.paint()
+            }.store(in: &follow)
+    }
+
+    /// The window has the colour of its page, as strongly as the listener likes.
+    private func paint() {
+        let colour = page?.glaze
+        let moves = Motion.isOn && view.window != nil
+        if moves {
+            let fade = CATransition()
+            fade.duration = 0.25
+            tint.layer?.add(fade, forKey: "fade")
+        }
+        tint.colour = Theme.glaze > 0 ? colour?.withAlphaComponent(Theme.glaze) : nil
+        if view.window?.appearance != page?.suited { view.window?.appearance = page?.suited }
+    }
+
+    func show(_ new: Page) {
+        if let shown, let page { offsets[shown] = page.offset }
+        if case .search(let text) = new, let search = page as? SearchPage {
+            shown = new
+            return search.search(text)
+        }
+        let next = Self.make(new)
+        page?.glazeChanged = {}
+        page?.view.removeFromSuperview()
+        page?.removeFromParent()
+        page = next
+        shown = new
+        addChild(next)
+        next.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(next.view, positioned: .above, relativeTo: tint)
+        activate(next.view.topAnchor.constraint(equalTo: view.topAnchor), next.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                 next.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), next.view.trailingAnchor.constraint(equalTo: room.trailingAnchor))
+        next.bottomInset = inset
+        next.offset = offsets[new] ?? 0
+        next.glazeChanged = { [weak self] in self?.paint() }
+        paint()
+        next.reload()
+    }
+
+    /// Has the arrow keys go to what the page lists.
+    func focus() {
+        func list(in view: NSView) -> NSView? { view is NSTableView || view is NSCollectionView ? view : view.subviews.lazy.compactMap(list).first }
+        if let list = (page?.view).flatMap(list) { view.window?.makeFirstResponder(list) }
+    }
+
+    static func make(_ page: Page) -> PageViewController {
+        switch page {
+        case .home: HomePage()
+        case .playlists: PlaylistsPage()
+        case .songs: SongsPage()
+        case .albums: SectionPage(.albums)
+        case .artists: SectionPage(.artists)
+        case .videos: SectionPage(.videos)
+        case .search(let text): SearchPage(text)
+        case .album(let album): AlbumPage(album)
+        case .artist(let name): ArtistPage(name)
+        case .playlist(let playlist): PlaylistPage(playlist)
+        case .custom(let page): page.make()
+        }
+    }
+}
+
+/// A title with buttons that scrolls with its page, for `setHeader(_:height:)`.
+@MainActor
+func pageHeader(_ title: String, _ buttons: [NSView] = []) -> NSView {
+    let holder = NSView()
+    let words = label(title, 30, .bold)
+    words.setAccessibilityRole(.init(rawValue: "AXHeading"))
+    let row = stack(.horizontal, 8, buttons)
+    holder.add(words, row)
+    activate(words.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 24), words.topAnchor.constraint(equalTo: holder.topAnchor, constant: 4),
+             words.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -24),
+             row.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 24), row.topAnchor.constraint(equalTo: words.bottomAnchor, constant: 10))
+    return holder
+}
+
+@MainActor
+func addFolderButton() -> NSButton { commandButton("Add Folder…", "folder.badge.plus", primary: true) { Actions.addFolder() } }
+
+@MainActor
+func noMusic() -> NSView {
+    Library.shared.isScanning
+        ? EmptyView("waveform", "Reading your library", "Songs and videos appear here as they are found.")
+        : EmptyView("music.note.list", "No music yet", "Add folders to your library to organise and play your music here.", button: addFolderButton())
+}
+
+/// Nothing fits the filters, which is not the same as having nothing.
+@MainActor
+func noMatches(_ arrangement: Arrangement) -> NSView {
+    EmptyView("line.3.horizontal.decrease.circle", "No matches", "Nothing in your library fits these filters.", button: commandButton("Clear Filters", "xmark") { arrangement.clearFilter() })
+}
+
+/// The groups of a page, to go to one of them.
+@MainActor
+final class Jumps {
+    let groups: [RowGroup]
+    let letters: [JumpLetter]
+    private let go: (Int) -> Void
+
+    init(_ groups: [RowGroup], _ letters: [JumpLetter], go: @escaping (Int) -> Void) {
+        self.groups = groups
+        self.letters = letters
+        self.go = go
+    }
+
+    /// Letters in a square, as they are few and known. Anything else is a list.
+    func open(from view: NSView, _ rect: NSRect) {
+        guard !letters.isEmpty else {
+            let menu = NSMenu(menuItems())
+            menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: view.isFlipped ? rect.maxY : rect.minY), in: view)
+            return
+        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = Letters(letters) { [weak self, weak popover] group in
+            popover?.close()
+            self?.go(group)
+        }
+        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+    }
+
+    func menuItems() -> [NSMenuItem] {
+        letters.isEmpty ? groups.enumerated().map { place, group in ActionItem(group.title) { self.go(place) } }
+            : letters.map { letter in
+                let item = ActionItem(letter.letter) { if let group = letter.group { self.go(group) } }
+                item.isEnabled = letter.group != nil
+                return item
+            }
+    }
+
+    private final class Letters: NSViewController {
+        private let letters: [JumpLetter]
+        private let pick: (Int) -> Void
+
+        init(_ letters: [JumpLetter], pick: @escaping (Int) -> Void) {
+            self.letters = letters
+            self.pick = pick
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func loadView() {
+            let buttons = letters.map { letter -> NSView in
+                let button = ActionButton(title: letter.letter, image: nil) { [pick] in if let group = letter.group { pick(group) } }
+                button.isBordered = false
+                button.font = Typeface.font(15, .semibold)
+                button.isEnabled = letter.group != nil
+                button.size(36, 32)
+                return button
+            }
+            let rows = stride(from: 0, to: buttons.count, by: 7).map { start in stack(.horizontal, 2, Array(buttons[start..<min(start + 7, buttons.count)])) }
+            let column = stack(.vertical, 2, rows)
+            view = NSView()
+            view.add(column)
+            column.fill(view, 12)
+        }
+    }
+}

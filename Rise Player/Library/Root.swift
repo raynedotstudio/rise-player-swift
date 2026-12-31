@@ -1,0 +1,426 @@
+import AppKit
+import Combine
+
+enum Page: Hashable {
+    case home, playlists, songs, albums, artists, videos
+    case search(String)
+    case album(Entry), artist(String), playlist(Playlist)
+    case custom(CustomPage)
+}
+
+/// The whole window: sidebar and pages, the media bar over them, and Now Playing over everything.
+final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFieldDelegate, NSToolbarItemValidation {
+    private(set) static weak var current: RootViewController?
+
+    private let split = NSSplitViewController()
+    private let sidebar = SidebarViewController()
+    private let content = ContentViewController()
+    private let bar = MediaBar()
+    private var playing: NowPlayingViewController?
+    private let beside = HubPanel()
+    private var barBottom: NSLayoutConstraint!
+    private let drop = DropOverlay()
+    private var past: [Page] = []
+    private var future: [Page] = []
+    private(set) var page = Page.home
+    private var toolbar: NSToolbar?
+    private weak var searchItem: NSSearchToolbarItem?
+    private var barWidth: [NSLayoutConstraint] = []
+    private var follow: Set<AnyCancellable> = []
+
+    var isShowingPlayer: Bool { playing != nil }
+    /// How the open page is sorted and shown, and the groups on it.
+    var arrangement: Arrangement? { isShowingPlayer ? nil : content.page?.arrangement }
+    var jumps: Jumps? { isShowingPlayer ? nil : content.page?.jumps }
+    private var side: NSSplitViewItem!
+    var panel: NowPlayingViewController.Panel? { playing?.panel ?? beside.panel }
+    /// Where the cover of what plays is on the screen, as long as it is shown.
+    var playingFrame: NSRect? { playing?.coverFrame }
+
+    override func loadView() {
+        let view = DropView()
+        view.drop = drop
+        self.view = view
+        Self.current = self
+
+        side = NSSplitViewItem(sidebarWithViewController: sidebar)
+        layoutSidebar()
+        let main = NSSplitViewItem(viewController: content)
+        main.minimumThickness = 460
+        split.addSplitViewItem(side)
+        split.addSplitViewItem(main)
+        addChild(split)
+        view.add(split.view)
+        split.view.fill(view)
+
+        content.view.add(bar)
+        bar.isHidden = true
+        barBottom = bar.bottomAnchor.constraint(equalTo: content.view.bottomAnchor, constant: -16)
+        activate(barBottom, bar.centerXAnchor.constraint(equalTo: content.room.centerXAnchor))
+        layoutBar()
+        beside.attach(to: content, under: bar)
+        beside.changed = { [weak self] in
+            guard let self else { return }
+            bar.panel = beside.panel
+            toolbar?.validateVisibleItems()
+        }
+
+        view.add(drop)
+        drop.fill(view)
+        Notices.attach(to: view)
+
+        Player.shared.$now.receive(on: RunLoop.main).sink { [weak self] now in self?.nowChanged(now) }.store(in: &follow)
+        NotificationCenter.default.publisher(for: .settingChanged).receive(on: RunLoop.main).sink { [weak self] note in
+            if note.object as? String == "Look.BarWidth" { self?.layoutBar() }
+            if note.object as? String == "Hub.Pane" { self?.layoutSidebar() }
+        }.store(in: &follow)
+
+        go(startPage(), remember: false)
+        // A new listener is shown around first, and finds the library behind that.
+        if !Settings.shared.bool("Player.StartInContentHub"), Settings.shared.bool("Player.HasSeenWelcome"), Player.shared.now == nil { showEmptyPlayer() }
+    }
+
+    private var isPlaced = false
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard !isPlaced, view.window != nil, view.bounds.width > 0 else { return }
+        isPlaced = true
+        // The width the listener left it at is only known to the split view once it has a name.
+        DispatchQueue.main.async { [split] in
+            split.splitView.setPosition(230, ofDividerAt: 0)
+            split.splitView.autosaveName = "Main"
+        }
+    }
+
+    /// Wide enough for words, or as narrow as the window's own buttons allow.
+    private func layoutSidebar() {
+        let narrow = Settings.shared.string("Hub.Pane") == "Icons"
+        sidebar.isNarrow = narrow
+        // In this order, as the least may never be more than the most.
+        if narrow {
+            side.minimumThickness = 92
+            side.maximumThickness = 92
+        } else {
+            side.maximumThickness = 380
+            side.minimumThickness = 200
+        }
+    }
+
+    private func startPage() -> Page {
+        let settings = Settings.shared
+        let args = ["chosen": settings.string("Hub.StartPage"), "last": settings.string("Hub.LastPage")]
+        let name = (try? Core.call("settings.startPage", args)).flatMap(Core.object) as? String ?? "home"
+        if name == "explore", let explore = Places.explore { return .custom(explore) }
+        return ["search": .search(""), "songs": .songs, "albums": .albums, "artists": .artists, "playlists": .playlists, "videos": .videos][name] ?? .home
+    }
+
+    private func layoutBar() {
+        NSLayoutConstraint.deactivate(barWidth)
+        let wide = bar.widthAnchor.constraint(equalTo: content.room.widthAnchor, constant: -32)
+        // Weaker than the split view (260), or the page would shrink to what suits the bar, and stronger than
+        // the glass (250), which would be no wider than it has to be.
+        wide.priority = .init(255)
+        barWidth = [wide]
+        if Settings.shared.string("Look.BarWidth") != "Full" { barWidth.append(bar.widthAnchor.constraint(lessThanOrEqualToConstant: 800)) }
+        NSLayoutConstraint.activate(barWidth)
+    }
+
+    private var wasVideo: String?
+
+    private func nowChanged(_ now: NowPlaying?) {
+        showBar(now != nil)
+        guard let now else {
+            wasVideo = nil
+            hidePlayer()
+            return beside.show(nil)
+        }
+        if now.isVideo, beside.panel == .lyrics { beside.show(nil) }
+        if emptyPlayer != nil {
+            hideEmptyPlayer()
+            if !PopOut.shared.isShown { showPlayer() }
+        }
+        // A video is there to be seen, so it opens by itself, once.
+        if now.isVideo, wasVideo != now.path, !PopOut.shared.isShown { showPlayer() }
+        wasVideo = now.isVideo ? now.path : nil
+    }
+
+    /// The bar comes up from under the window, and goes back there.
+    private func showBar(_ isShown: Bool) {
+        guard content.barShown != isShown else { return }
+        content.barShown = isShown
+        if isShown {
+            if bar.isHidden {
+                barBottom.constant = 124
+                bar.alphaValue = 0
+                bar.isHidden = false
+                content.view.layoutSubtreeIfNeeded()
+            }
+            Motion.run(0.32, { barBottom.animator().constant = -16; bar.animator().alphaValue = 1 })
+        } else {
+            Motion.run(0.18, { barBottom.animator().constant = 124; bar.animator().alphaValue = 0 }, then: { if !self.content.barShown { self.bar.isHidden = true } })
+        }
+    }
+
+    // MARK: Pages
+
+    func go(_ page: Page, remember: Bool = true) {
+        hidePlayer()
+        hideEmptyPlayer()
+        guard page != self.page || content.isEmpty else { return }
+        if remember, !content.isEmpty {
+            // Every letter typed is not a page of its own.
+            if case .search = self.page, case .search = page {} else { past.append(self.page); future = [] }
+        }
+        show(page)
+    }
+
+    func replace(_ page: Page) { show(page) }
+
+    private func show(_ page: Page) {
+        self.page = page
+        content.show(page)
+        sidebar.select(page)
+        if case .search(let text) = page {
+            if let field = searchItem?.searchField, field.stringValue != text { field.stringValue = text }
+        } else {
+            searchItem?.searchField.stringValue = ""
+        }
+        var names: [Page: String] = [.home: "home", .songs: "songs", .albums: "albums", .artists: "artists", .playlists: "playlists", .videos: "videos"]
+        if let explore = Places.explore { names[.custom(explore)] = "explore" }
+        if case .search = page { names[page] = "search" }
+        if let name = names[page] { Settings.shared.set("Hub.LastPage", name) }
+        toolbar?.validateVisibleItems()
+    }
+
+    var canGoBack: Bool { isShowingPlayer || !past.isEmpty }
+    var canGoForward: Bool { !isShowingPlayer && !future.isEmpty }
+    var isSidebarShown: Bool { !side.isCollapsed }
+    func toggleSidebar() { split.toggleSidebar(nil) }
+
+    @objc func back() {
+        guard !isShowingPlayer else { return hidePlayer() }
+        guard let page = past.popLast() else { return }
+        future.append(self.page)
+        show(page)
+    }
+
+    @objc func forward() {
+        guard let page = future.popLast() else { return }
+        past.append(self.page)
+        show(page)
+    }
+
+    func focusSearch() {
+        hidePlayer()
+        searchItem?.beginSearchInteraction()
+    }
+
+    // MARK: Now Playing
+
+    func showPlayer(_ panel: NowPlayingViewController.Panel? = nil) {
+        guard Player.shared.now != nil else { return }
+        if let playing {
+            if let panel { playing.show(panel) }
+            return
+        }
+        PopOut.shared.close()
+        // What is open beside the page stays open beside the player, and the other way round.
+        let panel = panel ?? beside.panel
+        beside.show(nil)
+        let player = NowPlayingViewController()
+        playing = player
+        addChild(player)
+        player.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(player.view, positioned: .above, relativeTo: split.view)
+        player.view.fill(view)
+        if let panel { player.show(panel) }
+        view.window?.toolbar?.isVisible = false
+        view.window?.makeFirstResponder(nil)
+        player.view.alphaValue = 0
+        // What is covered should be neither drawn nor read out.
+        Motion.run(0.22, { player.view.animator().alphaValue = 1 }, then: { if self.isShowingPlayer { self.split.view.isHidden = true } })
+    }
+
+    func hidePlayer() {
+        guard let player = playing else { return }
+        let panel = player.panel
+        playing = nil
+        player.willLeave()
+        if Player.shared.now != nil { beside.show(panel) }
+        split.view.isHidden = false
+        view.window?.toolbar?.isVisible = true
+        // The bar only knows its buttons again once it is back.
+        DispatchQueue.main.async { self.toolbar?.validateVisibleItems() }
+        Motion.run(0.2, { player.view.animator().alphaValue = 0 }, then: {
+            player.view.removeFromSuperview()
+            player.removeFromParent()
+        })
+    }
+
+    // MARK: The player before anything plays
+
+    private(set) var emptyPlayer: EmptyPlayer?
+
+    private func showEmptyPlayer() {
+        let made = EmptyPlayer { [weak self] in self?.hideEmptyPlayer() }
+        emptyPlayer = made
+        view.addSubview(made, positioned: .above, relativeTo: split.view)
+        made.translatesAutoresizingMaskIntoConstraints = false
+        made.fill(view)
+        split.view.isHidden = true
+        // The window has its toolbar only after this.
+        DispatchQueue.main.async { [weak self] in if self?.emptyPlayer != nil { self?.view.window?.toolbar?.isVisible = false } }
+    }
+
+    private func hideEmptyPlayer() {
+        guard let old = emptyPlayer else { return }
+        emptyPlayer = nil
+        old.removeFromSuperview()
+        split.view.isHidden = false
+        view.window?.toolbar?.isVisible = true
+        DispatchQueue.main.async { self.toolbar?.validateVisibleItems() }
+    }
+
+    func togglePlayer() { isShowingPlayer ? hidePlayer() : showPlayer() }
+
+    func showPanel(_ panel: NowPlayingViewController.Panel) {
+        if let playing { playing.toggle(panel) } else { showPlayer(panel) }
+    }
+
+    /// Opens or closes the queue or the lyrics, beside whatever is open.
+    func togglePanel(_ panel: NowPlayingViewController.Panel) { isShowingPlayer ? showPanel(panel) : beside.show(beside.panel == panel ? nil : panel) }
+
+    func fullScreenChanged() { playing?.fullScreenChanged() }
+    /// Whether the key was for the menu of a disc.
+    func pressed(_ event: NSEvent) -> Bool { playing?.pressed(event) ?? false }
+
+    // MARK: The toolbar
+
+    private static let backItem = NSToolbarItem.Identifier("Back")
+    private static let forwardItem = NSToolbarItem.Identifier("Forward")
+    private static let search = NSToolbarItem.Identifier("Search")
+
+    func makeToolbar() -> NSToolbar {
+        let toolbar = NSToolbar(identifier: "Main")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        self.toolbar = toolbar
+        return toolbar
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.flexibleSpace, .toggleSidebar, .sidebarTrackingSeparator, Self.backItem, Self.forwardItem, .flexibleSpace, Self.search]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id == Self.search {
+            let item = NSSearchToolbarItem(itemIdentifier: id)
+            item.searchField.placeholderString = "Search your library"
+            item.searchField.delegate = self
+            item.preferredWidthForSearchField = 240
+            searchItem = item
+            return item
+        }
+        let isBack = id == Self.backItem
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.label = isBack ? "Back" : "Forward"
+        item.toolTip = item.label
+        item.image = NSImage(systemSymbolName: isBack ? "chevron.left" : "chevron.right", accessibilityDescription: item.label)
+        item.target = self
+        item.action = isBack ? #selector(back) : #selector(forward)
+        item.isNavigational = true
+        item.isBordered = true
+        return item
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        item.itemIdentifier == Self.backItem ? !past.isEmpty : !future.isEmpty
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSSearchField else { return }
+        let text = field.stringValue
+        if text.isEmpty, case .search = page { return go(.search("")) }
+        if !text.isEmpty { go(.search(text)) }
+    }
+
+    /// Return leaves the field for the results.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.insertNewline(_:)), case .search(let text) = page, !text.isEmpty else { return false }
+        _ = Settings.shared.call("searches.record", ["search": text])
+        content.focus()
+        return true
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        if case .search(let text) = page, !text.isEmpty { _ = Settings.shared.call("searches.record", ["search": text]) }
+    }
+}
+
+/// Takes files dropped anywhere on the window: folders join the library, and files play.
+final class DropView: NSView {
+    weak var drop: DropOverlay?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func urls(_ info: NSDraggingInfo) -> [URL] {
+        guard info.draggingSource == nil else { return [] }
+        return info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let urls = urls(sender)
+        guard !urls.isEmpty else { return [] }
+        drop?.show(folder: urls.allSatisfy(\.hasDirectoryPath))
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { drop?.isHidden = true }
+    override func draggingEnded(_ sender: NSDraggingInfo) { drop?.isHidden = true }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = urls(sender)
+        // The files of a film's disc are a folder too, but there to be played.
+        if urls.count == 1, urls[0].hasDirectoryPath, Discs.address(of: urls[0]) != nil { Discs.shared.open(urls[0]) }
+        else if urls.allSatisfy(\.hasDirectoryPath) { Actions.add(folders: urls) } else { Player.shared.open(urls) }
+        return true
+    }
+}
+
+final class DropOverlay: NSView {
+    private let words = label("", 24, .semibold)
+    private let picture = NSImageView(image: symbol("folder.badge.plus", 54, .light))
+
+    init() {
+        super.init(frame: .zero)
+        isHidden = true
+        let blur = NSVisualEffectView()
+        blur.blendingMode = .withinWindow
+        blur.material = .hudWindow
+        blur.state = .active
+        add(blur)
+        blur.fill(self)
+        picture.contentTintColor = .controlAccentColor
+        let column = stack(.vertical, 16, [picture, words])
+        column.alignment = .centerX
+        add(column)
+        activate(column.centerXAnchor.constraint(equalTo: centerXAnchor), column.centerYAnchor.constraint(equalTo: centerYAnchor))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(folder: Bool) {
+        words.stringValue = folder ? "Drop folder to add to library" : "Drop to play"
+        picture.image = symbol(folder ? "folder.badge.plus" : "play.circle", 54, .light)
+        isHidden = false
+    }
+}

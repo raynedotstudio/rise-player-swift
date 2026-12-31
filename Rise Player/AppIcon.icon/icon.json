@@ -1,0 +1,58 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.23922,0.73725,0.94902,1.00000",
+      "srgb:0.23529,0.42353,0.70196,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "name": "Play",
+      "layers": [
+        {
+          "image-name": "play.svg",
+          "name": "play",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "Waves",
+      "layers": [
+        {
+          "image-name": "orange.svg",
+          "name": "orange",
+          "glass": true
+        },
+        {
+          "image-name": "purple.svg",
+          "name": "purple",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.15
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

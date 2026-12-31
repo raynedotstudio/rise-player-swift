@@ -1,0 +1,166 @@
+import AppKit
+
+/// The buttons of a hero. They lose their words where there is no room for them, and are one row that moves
+/// between the hero and the bar at the top.
+final class HeroButtons: NSStackView {
+    private let worded: [NSButton]
+
+    init(_ views: [NSView]) {
+        worded = views.compactMap { $0 as? NSButton }.filter { $0.image != nil }
+        super.init(frame: .zero)
+        orientation = .horizontal
+        spacing = 8
+        views.forEach(addArrangedSubview)
+        setClippingResistancePriority(.init(200), for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// As wide as they are with all their words.
+    private var needed: CGFloat {
+        let shown = arrangedSubviews.filter { !$0.isHidden }
+        return shown.reduce(CGFloat(max(shown.count - 1, 0)) * spacing) { sum, view in
+            guard let button = view as? NSButton, button.image != nil else { return sum + view.fittingSize.width }
+            let was = button.imagePosition
+            button.imagePosition = .imageLeading
+            defer { button.imagePosition = was }
+            return sum + button.intrinsicContentSize.width
+        }
+    }
+
+    func fit(_ room: CGFloat) {
+        let position: NSControl.ImagePosition = needed > room ? .imageOnly : .imageLeading
+        for button in worded where button.imagePosition != position {
+            button.imagePosition = position
+            button.toolTip = position == .imageOnly ? button.title.trimmingCharacters(in: .whitespaces) : nil
+        }
+    }
+}
+
+/// The cover, title and buttons of an album, playlist or artist on one line at the top, from when the hero has
+/// scrolled that far under it.
+final class StickyBar: NSView {
+    static let height: CGFloat = 98
+    private let hero: HeroView
+    private let back = NSVisualEffectView()
+    private let line = FillView(.separatorColor)
+    private let cover = CoverView()
+    private let title = label("", 20, .bold)
+    private let logo = NSImageView()
+    private var behind: NSLayoutConstraint?
+    private var watching: Any?
+    private weak var scroll: NSScrollView?
+    private(set) var isShown = false
+
+    /// Puts one over a page that has the hero at its top.
+    @discardableResult
+    static func attach(_ hero: HeroView, to scroll: NSScrollView, in view: NSView) -> StickyBar {
+        let bar = StickyBar(hero, scroll), behind = hero.backdrop
+        behind.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(behind, positioned: .below, relativeTo: scroll)
+        let top = behind.topAnchor.constraint(equalTo: view.topAnchor)
+        bar.behind = top
+        activate(top, behind.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), behind.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+                 behind.heightAnchor.constraint(equalToConstant: HeroBackdrop.height))
+        view.add(bar)
+        activate(bar.topAnchor.constraint(equalTo: view.topAnchor), bar.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+                 bar.trailingAnchor.constraint(equalTo: scroll.trailingAnchor), bar.heightAnchor.constraint(equalToConstant: height))
+        return bar
+    }
+
+    private init(_ hero: HeroView, _ scroll: NSScrollView) {
+        self.hero = hero
+        self.scroll = scroll
+        super.init(frame: .zero)
+        back.material = .headerView
+        back.blendingMode = .withinWindow
+        back.state = .followsWindowActiveState
+        title.setAccessibilityRole(.init(rawValue: "AXHeading"))
+        logo.imageScaling = .scaleProportionallyUpOrDown
+        logo.setAccessibilityElement(false)
+        for view in [back, line, cover, title, logo] { addSubview(view) }
+        alphaValue = 0
+        isHidden = true
+        hero.changed = { [weak self] in self?.mirror() }
+        scroll.contentView.postsBoundsChangedNotifications = true
+        watching = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scrolled() }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { watching.map(NotificationCenter.default.removeObserver) }
+    override var isFlipped: Bool { true }
+
+    /// What is behind it is not to be clicked through it.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isShown else { return nil }
+        let hit = super.hitTest(point)
+        return hit === back || hit === line ? self : hit
+    }
+
+    private func scrolled() {
+        guard let scroll else { return }
+        let offset = scroll.contentView.bounds.minY + scroll.contentInsets.top
+        // What is behind goes along at half the pace, and is away before the page comes to its end.
+        behind?.constant = -max(offset, 0) * (Motion.isOn ? 0.5 : 1)
+        hero.backdrop.isInView = offset < HeroBackdrop.height
+        // The title is up to where this one is by then.
+        show(offset > max(hero.titleTop - 58, 40))
+    }
+
+    private func show(_ wanted: Bool) {
+        guard wanted != isShown else { return }
+        isShown = wanted
+        let buttons = hero.buttons
+        if wanted {
+            mirror()
+            isHidden = false
+            hero.holdsButtons = false
+            addSubview(buttons)
+            buttons.translatesAutoresizingMaskIntoConstraints = true
+        } else {
+            hero.holdsButtons = true
+        }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        let done = { [weak self] in if self?.isShown == false { self?.isHidden = true } }
+        guard Motion.isOn, window != nil else {
+            alphaValue = wanted ? 1 : 0
+            return done()
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.18
+            animator().alphaValue = wanted ? 1 : 0
+        } completionHandler: { MainActor.assumeIsolated { done() } }
+    }
+
+    private func mirror() {
+        title.stringValue = hero.titleText
+        logo.image = hero.logoImage
+        logo.isHidden = logo.image == nil
+        title.alphaValue = logo.isHidden ? 1 : 0
+        cover.symbol = hero.cover.symbol
+        cover.isRound = hero.cover.isRound
+        cover.image = hero.cover.image
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        back.frame = bounds
+        line.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
+        cover.frame = NSRect(x: 24, y: 55, width: 34, height: 34)
+        let start: CGFloat = 70, room = bounds.width - start - 24
+        var wanted = ceil(title.intrinsicContentSize.width) + 4
+        if let size = logo.image?.size, size.height > 0 { wanted = ceil(size.width * min(32 / size.height, 200 / size.width)) }
+        defer { logo.frame = NSRect(x: title.frame.minX, y: 56, width: title.frame.width, height: 32) }
+        guard isShown else { return title.frame = NSRect(x: start, y: 59, width: max(min(wanted, room), 40), height: 26) }
+        // The title goes first, down to a third of the line. Then the buttons lose their words.
+        let buttons = hero.buttons
+        buttons.fit(room - min(wanted, max(room / 3, 120)) - 20)
+        let width = min(ceil(buttons.fittingSize.width), room - 60)
+        buttons.frame = NSRect(x: bounds.width - 24 - width, y: 58, width: width, height: 28)
+        title.frame = NSRect(x: start, y: 59, width: max(min(wanted, buttons.frame.minX - start - 16), 40), height: 26)
+    }
+}
