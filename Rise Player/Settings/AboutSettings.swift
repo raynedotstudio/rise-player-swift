@@ -40,8 +40,10 @@ enum AboutSettings {
             let row = stack(.horizontal, 14, [picture, words, NSView()])
             return (row, {})
         }]), SettingsGroup("Links", [
+            link("What’s new", "The changes in each version", Updates.releases),
             link("Send feedback", "Report a problem or suggest something", feedback),
             link("Source code", "Browse the code on GitHub", "https://github.com/raynedotstudio/rise-player-swift"),
+            link("Contribute", "Help to make Rise Player better", windows + "/blob/main/docs/CONTRIBUTING.md"),
             link("rayne.studio", "More from the makers of Rise Player", "https://github.com/raynedotstudio"),
             link("Privacy policy", "What Rise Player stores, and what it sends", privacy),
             link("Licence", "GNU General Public Licence, version 3", windows + "/blob/main/docs/LICENSE"),

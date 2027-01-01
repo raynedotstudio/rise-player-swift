@@ -1,19 +1,27 @@
 import AppKit
 
-/// The tools around playing: info and tags, converting, discs, devices, extensions and plugins.
+/// The tools around playing: discs, extensions and plugins, and what extensions bring: info and tags, converting and devices.
 @MainActor
 enum ToolsPart {
+    private static let extensions = Extensions.shared
+
+    /// The device whose page is open, if it is one that can be put out.
+    private static var device: CustomPage? {
+        guard case .custom(let page) = RootViewController.current?.page, extensions.canEject(page) else { return nil }
+        return page
+    }
+
     static func start() {
-        Commands.add("getInfo", "Get Info", "info.circle", available: { !chosen.isEmpty }) { InfoWindow.show(chosen) }
-        Commands.add("convert", "Convert…", "arrow.triangle.2.circlepath", available: { chosen.contains(where: Convert.canConvert) }) { Convert.ask(chosen) }
+        Commands.add("getInfo", "Get Info", "info.circle", available: { extensions.has(.tags) && !chosen.isEmpty }) { extensions.ask("amm.open", ["paths": chosen]) }
+        Commands.add("convert", "Convert…", "arrow.triangle.2.circlepath", available: { extensions.ask("amm.canConvert", ["paths": chosen]) as? Bool == true }) { extensions.ask("amm.convert", ["paths": chosen]) }
         Commands.add("showInFinder", "Show in Finder", "folder", available: { !chosen.isEmpty }) {
             NSWorkspace.shared.activateFileViewerSelecting(chosen.prefix(50).map { URL(fileURLWithPath: $0) })
         }
         Commands.add("activity", "Activity", "list.bullet.rectangle") { Activity.shared.show() }
 
         Commands.add("openDisc", "Open Disc…", "opticaldisc") { Discs.shared.open() }
-        Commands.add("eject", "Eject", "eject", available: { Devices.shared.chosen?.folder != nil || Discs.shared.chosen != nil }) {
-            if let device = Devices.shared.chosen { Devices.shared.eject(device) } else if let disc = Discs.shared.chosen { Discs.shared.eject(disc) }
+        Commands.add("eject", "Eject", "eject", available: { device != nil || Discs.shared.chosen != nil }) {
+            if let device { extensions.ask("devices.eject", ["page": device.id]) } else if let disc = Discs.shared.chosen { Discs.shared.eject(disc) }
         }
         Commands.add("copyDisc", "Copy CD…", "square.and.arrow.down", available: { !Discs.shared.audio.isEmpty }) {
             if let disc = Discs.shared.audio.first(where: { $0.page == Discs.shared.chosen }) ?? Discs.shared.audio.first { Discs.shared.copy(disc) }
@@ -31,7 +39,7 @@ enum ToolsPart {
         // A test, which has data of its own, leaves what is plugged in alone.
         if ProcessInfo.processInfo.environment["RISE_DATA_DIR"] == nil {
             Discs.shared.watch()
-            Devices.shared.watch()
+            Updates.shared.start()
         }
 
         Menus.add(to: .go) {
@@ -41,11 +49,11 @@ enum ToolsPart {
         let files = { (entries: [Entry]) in entries.flatMap(\.paths).filter { !$0.contains("://") } }
         Menus.addForEntries(.main) { entries in
             let paths = files(entries)
-            return paths.isEmpty ? [] : [ActionItem("Get Info", Icon.info) { InfoWindow.show(paths) }]
+            return paths.isEmpty || !extensions.has(.tags) ? [] : [ActionItem("Get Info", Icon.info) { extensions.ask("amm.open", ["paths": paths]) }]
         }
         Menus.addForEntries(.more) { entries in
             let paths = files(entries)
-            return paths.isEmpty ? [] : [ActionItem("Convert…", Icon.convert) { Convert.ask(paths) }]
+            return paths.isEmpty || !extensions.has(.tags) ? [] : [ActionItem("Convert…", Icon.convert) { extensions.ask("amm.convert", ["paths": paths]) }]
         }
     }
 

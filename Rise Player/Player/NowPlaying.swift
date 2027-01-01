@@ -11,7 +11,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
             let now = Player.shared.now
             return switch self {
             case .queue: now != nil
-            case .lyrics: now?.isVideo == false
+            case .lyrics: now?.isVideo == false && Extensions.shared.has(.lyrics)
             case .settings: true
             case .video: now?.isVideo == true
             }
@@ -23,7 +23,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     private let background = FillView()
     private let wash = GradientView()
     private let video = VideoView()
-    private var visualiser: VisualiserView?
+    private var visualiser: NSView?
     private let topShade = GradientView()
     private let bottomShade = GradientView()
     private let stage = CoverStage()
@@ -54,7 +54,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     private var follow: Set<AnyCancellable> = []
 
     private var isVideo: Bool { player.now?.isVideo ?? false }
-    private var showsVisualiser: Bool { !isVideo && settings.bool("Player.VisualiserMode") && Hearing.isWanted && isMoving }
+    private var showsVisualiser: Bool { !isVideo && settings.bool("Player.VisualiserMode") && Hearing.isWanted && isMoving && Extensions.shared.has(.visualiser) }
     /// Music plays. With nothing to hear there is nothing to see of it, and the cover has its place back.
     private var isMoving = Player.shared.isPlaying || Player.shared.isBusy
     private var stopping: Task<Void, Never>?
@@ -225,8 +225,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
 
     private func showVisualiser(_ animated: Bool) {
         let end: Double = showsVisualiser ? 1 : 0
-        if end == 1, visualiser == nil {
-            let made = VisualiserView()
+        if end == 1, visualiser == nil, let made = Extensions.shared.make(.visualiser) as? NSView {
             view.addSubview(made, positioned: .above, relativeTo: video)
             made.translatesAutoresizingMaskIntoConstraints = false
             activate(made.topAnchor.constraint(equalTo: view.topAnchor), made.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -331,7 +330,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     }
 
     private var canHide: Bool {
-        (isCinema || isFullScreen) && (panel == nil || side.isColumn) && (player.isPlaying || !settings.bool("Player.Controls.ShowWhenPaused")) && !player.offersSkip && !VisualiserPicker.isShown
+        (isCinema || isFullScreen) && (panel == nil || side.isColumn) && (player.isPlaying || !settings.bool("Player.Controls.ShowWhenPaused")) && !player.offersSkip && view.window?.attachedSheet == nil
     }
 
     private func rest() {

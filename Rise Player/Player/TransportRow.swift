@@ -186,7 +186,7 @@ final class TransportRow: NSView {
         case .share: return icon("square.and.arrow.up", "Share") { [weak self] in Actions.share(from: self?.buttons[.share]) }
         case .lyrics:
             let button = icon("quote.bubble", "Lyrics") { Commands.run("lyrics") }
-            button.secondary = { PlaybackMenus.lyricsText().submenu }
+            button.secondary = { Extensions.shared.make(.lyricsText) as? NSMenu }
             return button
         case .settings: return icon("gearshape", "Settings") { PopOut.shared.isShown ? SettingsWindow.show() : RootViewController.current?.togglePanel(.settings) }
         case .fit:

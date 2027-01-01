@@ -16,6 +16,11 @@ Clone `rise-player-core` beside this repository (or set `RISE_CORE_DIR`), then o
   file for macOS 15. That takes about three minutes and an internet connection, the first time and
   whenever the script is changed. Their licences go into the app too.
 
+Lyrics, visualisers, Get Info, converting and devices are extensions, which are in
+[rise-player-extensions](https://github.com/raynedotstudio/rise-player-extensions). A build has none of them until you install
+them in **Settings > Components**. To have them inside a build instead, such as when working on them, clone that repository
+beside this one and set `RISE_EMBED_EXTENSIONS` to `YES` in the target's build settings. Don't commit that change.
+
 Before macOS 26 there is no Liquid Glass, so floating panels are blurred instead (`GlassView`). Debug
 builds show those on newer versions when `RISE_PLAIN_PANELS` is set.
 
@@ -45,10 +50,10 @@ To change it, set **Marketing Version** in the target's build settings. The buil
 | `Core` | The Swift side of the core's C interface |
 | `Model` | What is playing, and covers |
 | `Library` | The main window: sidebar, pages, song lists and the media bar |
-| `Player` | Now Playing: video, seek bar, queue, lyrics, visualisers, equaliser and the pop-out player |
+| `Player` | Now Playing: video, seek bar, queue, equaliser and the pop-out player |
 | `Settings` | The Settings window, whose rows are the core's own settings |
 | `Streaming` | Apple Music, Spotify, Explore and concerts |
-| `Tools` | Get Info, converting, CDs and DVDs, devices, extensions |
+| `Tools` | CDs and DVDs, mpv plugins, and the side of extensions that is the app's |
 | `Parts` | Where each area adds its pages, commands and menus as the app starts |
 | `Support` | Looks, small views and notices |
 

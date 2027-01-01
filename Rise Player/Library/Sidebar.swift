@@ -300,7 +300,7 @@ extension SidebarViewController: NSMenuDelegate {
 
     /// Puts out the device or disc of a page, if it is one that can be.
     private static func ejecting(_ page: CustomPage) -> (() -> Void)? {
-        if let device = Devices.shared.all.first(where: { $0.page == page.id }) { return device.folder == nil ? nil : { Devices.shared.eject(device) } }
+        if Places.devices.contains(page) { return Extensions.shared.canEject(page) ? { Extensions.shared.ask("devices.eject", ["page": page.id]) } : nil }
         return Places.discs.contains(page) ? { Discs.shared.eject(page.id) } : nil
     }
 

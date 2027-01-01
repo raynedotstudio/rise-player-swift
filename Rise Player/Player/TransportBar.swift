@@ -29,11 +29,14 @@ enum TransportControl: String, CaseIterable {
         case .quality: return PlaybackMenus.quality() != nil
         case .tracks: return isVideo || (player.opened?.features.audio ?? 0) > 1
         case .fit: return isVideo
-        case .lyrics: return !isVideo
+        case .lyrics: return !isVideo && isOffered
         case .openFileLocation: return player.now?.path.contains("://") == false
         default: return true
         }
     }
+
+    /// Whether whoever shows it is there. Lyrics come with an extension.
+    var isOffered: Bool { self != .lyrics || Extensions.shared.has(.lyrics) }
 
     /// Those that leave first when there is no room. Play, previous and next always stay.
     static let spare: [TransportControl] = [.queue, .lyrics, .tracks, .quality, .chapters, .fit, .compactOverlay, .skipBack, .skipForward, .volume, .time, .fullScreen, .settings, .customise,

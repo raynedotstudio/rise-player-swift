@@ -102,8 +102,8 @@ enum SettingsPane: String, CaseIterable {
         case .sidebar: Self.sidebarGroups
         case .lists: Self.listsGroups
         case .nowPlaying: Self.nowPlayingGroups
-        case .visualiser: VisualiserSettings.groups
-        case .lyrics: Self.lyricsGroups
+        case .visualiser: Extensions.shared.settings("visualiser.settings")
+        case .lyrics: Extensions.shared.settings("lyrics.settings")
         case .popOut: Self.popOutGroups
         }
     }
@@ -122,6 +122,7 @@ enum SettingsPane: String, CaseIterable {
             .toggle("Window.OnTop", "Always on top"),
             .toggle("Window.SongInTitle", "Show the song in the window title", "Also shows in the Dock’s and Window menus"),
         ]), SettingsGroup("App", DefaultPlayer.rows + [
+            .toggle("App.CheckForUpdates", "Check for updates", "Each time Rise Player starts"),
             .choice("App.Performance", "Memory use", "Low also turns off animated covers. High opens pages faster",
                     [("Auto", "Automatic"), ("Aggressive", "Low"), ("Balanced", "Medium"), ("Maximum", "High")]),
             .page(.notifications, "Position and timing"),
@@ -157,9 +158,9 @@ enum SettingsPane: String, CaseIterable {
             .toggle("Look.Animations", "Animations", "Always off while macOS reduces motion"),
         ]), SettingsGroup("Player", [
             .page(.nowPlaying, "Cover and controls"),
-            .page(.visualiser, "Choose, download and adjust visualisers"),
+            .page(.visualiser, "Choose, download and adjust visualisers").shown { Extensions.shared.has(.visualiser) },
             .button("Playback buttons", "Choose which buttons to show, and where", "Customise…") { _ in ControlsEditor.show() },
-            .page(.lyrics, "Sources, font and timing"),
+            .page(.lyrics, "Sources, font and timing").shown { Extensions.shared.has(.lyrics) },
             .page(.popOut, "Size, position and buttons"),
         ])]
     }
@@ -413,56 +414,6 @@ enum SettingsPane: String, CaseIterable {
             .slider("Subtitle.CornerRadius", "Corner radius", 0...40) { "\($0)" }.when("Subtitle.Background"),
             .slider("Subtitle.BottomMargin", "Distance from the bottom", 0...60) { "\($0)" },
         ])]
-    }
-
-    private static var lyricsGroups: [SettingsGroup] {
-        let online = "lyrics:internetFallback"
-        return [SettingsGroup("Sources", note: "The title, artist, album and length of a song are sent to the services you leave on, when you open its lyrics.", [
-            .toggle(online, "Find lyrics online", "For songs that don’t have any"),
-            .toggle("lyrics:internetUntimed", "Look for synced lyrics", "For songs whose lyrics don’t follow the music").when(online),
-            .toggle("lyrics:unison", "Unison", "Lyrics provider").when(online),
-            .toggle("lyrics:lrcmux", "lrcmux", "Lyrics provider").when(online),
-            .toggle("lyrics:lrclib", "LRCLIB", "Lyrics provider").when(online),
-            .toggle("lyrics:embed", "Save lyrics into song files", "MP3, FLAC, OGG, Opus, M4A and MP4. Existing lyrics are left alone").when(online),
-        ]), SettingsGroup("Text", [
-            .font("lyrics:fontFamily", "Font", usual: "Default font"),
-            lyricsWeight,
-            .slider("lyrics:fontSize", "Size", 12...48, step: 2) { "\($0)" },
-            .slider("lyrics:lineSpacing", "Line spacing", 0...24, step: 2) { "\($0)" },
-            .choice("lyrics:textAlignment", "Alignment", [("Left", "Left"), ("Center", "Centre"), ("Right", "Right")]),
-            .toggle("lyrics:fadeInactiveLines", "Fade other lines"),
-            .toggle("lyrics:showCredits", "Show song credits"),
-        ]), SettingsGroup("Timing", [
-            .toggle("lyrics:wordSync", "Highlight word by word"),
-            .slider("lyrics:syncOffsetMs", "Timing offset", "In milliseconds. Below 0 shows them earlier", -2000...2000, step: 50) { $0 > 0 ? "+\($0)" : "\($0)" },
-        ])]
-    }
-
-    /// The weights that the chosen family has.
-    private static var lyricsWeight: SettingsRow {
-        let key = "lyrics:fontWeight"
-        return SettingsRow(title: "Weight", keys: [key], words: "bold light") {
-            let made = NSPopUpButton()
-            made.act { [unowned made] in if let chosen = made.selectedItem?.representedObject as? String { SettingsStore.set(key, chosen) } }
-            var family: String?
-            return (made, {
-                let now = SettingsStore.string("lyrics:fontFamily")
-                if family != now {
-                    family = now
-                    var weights = Fonts.weights(now).map(\.0)
-                    if weights.isEmpty { weights = ["Light", "Normal", "Medium", "SemiBold", "Bold"] }
-                    made.fill(weights.map { ($0, spaced($0)) })
-                }
-                let chosen = SettingsStore.string(key)
-                if made.indexOfItem(withRepresentedObject: chosen) < 0 { made.fill(made.itemArray.map { ($0.representedObject as! String, $0.title) } + [(chosen, spaced(chosen))]) }
-                made.selectItem(at: made.indexOfItem(withRepresentedObject: chosen))
-            })
-        }
-    }
-
-    /// `SemiBold` as words.
-    private static func spaced(_ name: String) -> String {
-        name.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).capitalized
     }
 
     // MARK: Online

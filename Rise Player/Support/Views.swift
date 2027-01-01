@@ -500,9 +500,19 @@ final class PullButton: NSPopUpButton, NSMenuDelegate {
         toolTip = name
     }
 
+    /// A button whose menu has only its own title opens nothing, so the items are there before it is pressed on.
+    private var isFilled = false
+    private func fill() { if let menu { isFilled = false; menuNeedsUpdate(menu); isFilled = true } }
+
+    override func mouseDown(with event: NSEvent) { fill(); super.mouseDown(with: event) }
+    override func performClick(_ sender: Any?) { fill(); super.performClick(sender) }
+    override func accessibilityPerformPress() -> Bool { fill(); return super.accessibilityPerformPress() }
+
     override var toolTip: String? { didSet { Tips.watch(self) } }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        // Those that were made for this press are still good.
+        if isFilled { return isFilled = false }
         while menu.items.count > 1 { menu.removeItem(at: 1) }
         items().forEach(menu.addItem)
     }

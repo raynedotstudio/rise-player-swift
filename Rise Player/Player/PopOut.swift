@@ -208,7 +208,7 @@ final class PopOut: NSObject, NSWindowDelegate {
         panel.delegate = self
         Player.shared.screen?.show(isVideo)
         place(cover)
-        SongLyrics.shared.objectWillChange.send()
+        Extensions.shared.ask("lyrics.refresh")
         guard !quietly else { return }
         // It grows out of the cover that was on the screen, or comes up a little where it goes.
         let end = panel.frame
@@ -621,7 +621,7 @@ final class PopOutFace: NSView {
         set(times.elapsed, !hasTimes)
         set(times.total, !hasTimes)
         set(words, !settings.bool("PopOut.TrackText") || high < 200)
-        bar.fit(across, lyrics: settings.bool("PopOut.Lyrics") && player.now?.isVideo != true, queue: settings.bool("PopOut.Queue"))
+        bar.fit(across, lyrics: settings.bool("PopOut.Lyrics") && player.now?.isVideo != true && Extensions.shared.has(.lyrics), queue: settings.bool("PopOut.Queue"))
 
         var free = across - 20 - main
         /// Two at a time, or one.
@@ -697,7 +697,7 @@ final class PopOutFace: NSView {
                        choices("Size", "PopOut.Size", [("Small", "Small"), ("Medium", "Medium"), ("Large", "Large")]),
                        ActionItem("Always on Top", on: settings.bool("PopOut.OnTop")) { settings.set("PopOut.OnTop", !settings.bool("PopOut.OnTop")) },
                        ActionItem("Keep Controls Visible", on: settings.bool("PopOut.KeepControls")) { settings.set("PopOut.KeepControls", !settings.bool("PopOut.KeepControls")) },
-                       .separator()] + song + [.separator()] + (open == .lyrics ? [PlaybackMenus.lyrics(shows: false), .separator()] : []) + [ActionItem("Close Pop-Out Player", "xmark") { PopOut.shared.dismiss() }]
+                       .separator()] + song + [.separator()] + (open == .lyrics ? PlaybackMenus.lyrics(shows: false) + [.separator()] : []) + [ActionItem("Close Pop-Out Player", "xmark") { PopOut.shared.dismiss() }]
     }
 
     // MARK: The drawer
@@ -709,7 +709,7 @@ final class PopOutFace: NSView {
         let turn = turn
         open = open == panel ? nil : panel
         if let open {
-            let made: NSViewController = open == .queue ? QueuePanel(isCompact: true) { [weak self] in self?.toggle(.queue) } : LyricsPanel(isCompact: true) { [weak self] in self?.toggle(.lyrics) }
+            let made: NSViewController = open == .queue ? QueuePanel(isCompact: true) { [weak self] in self?.toggle(.queue) } : Extensions.shared.lyrics(isCompact: true) { [weak self] in self?.toggle(.lyrics) }
             content = made
             old?.view.removeFromSuperview()
             drawer.isHidden = false

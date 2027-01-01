@@ -20,7 +20,7 @@ enum LibrarySettings {
                 .when { !["FLAC", "ALAC"].contains(Settings.shared.string("Cd.Rip.Format")) },
             .button("Right-click menu in Finder", "Get Info and Convert are under Services for music and video files. macOS turns them on and off, in Keyboard Shortcuts", "Keyboard Settings…") { _ in
                 Links.open("x-apple.systempreferences:com.apple.Keyboard-Settings.extension")
-            },
+            }.shown { Extensions.shared.has(.tags) },
         ])]
     }
 

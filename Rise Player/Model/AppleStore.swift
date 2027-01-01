@@ -14,6 +14,13 @@ enum AppleStore {
         var artistName: String?
         var collectionName: String?
         var trackTimeMillis: Int64?
+        var collectionId: Int?
+        var collectionArtistName: String?
+        var collectionViewUrl: String?
+        var collectionExplicitness: String?
+        var artworkUrl100: String?
+        var releaseDate: String?
+        var trackCount: Int?
         /// False for one that is only sold.
         var isStreamable: Bool?
     }
@@ -40,6 +47,22 @@ enum AppleStore {
         guard let wanted, let title = wanted.trackName, let artist = wanted.artistName, !title.isEmpty,
               let found = await ask("search", ["term": plain(title) + " " + artist, "entity": "song", "limit": "50", "country": here]) else { return nil }
         return keep(same(as: wanted, in: found).map { .other(String($0)) } ?? .missing, id)
+    }
+
+    /// The albums by an artist that have a song of this name, or are called that. The listener's own store comes first, as not every one has all.
+    static func albums(of name: String, by artist: String) async -> [OnlineAlbum] {
+        var found: [OnlineAlbum] = [], known: Set<Int> = []
+        let wanted = artists(artist)
+        for country in Set([await ownCountry(), "us"]).sorted(by: { $1 == "us" && $0 != "us" }) where found.isEmpty {
+            for song in await ask("search", ["term": artist + " " + name, "entity": "song", "limit": "50", "country": country, "explicit": "Yes"]) ?? [] {
+                guard let id = song.collectionId, let title = song.collectionName, let url = song.collectionViewUrl,
+                      !artists(song.collectionArtistName ?? song.artistName ?? "").isDisjoint(with: wanted), known.insert(id).inserted else { continue }
+                found.append(OnlineAlbum(id: String(id), title: title, artist: song.collectionArtistName ?? song.artistName ?? artist, url: String(url.prefix { $0 != "?" }),
+                                         artworkUrl: song.artworkUrl100?.replacingOccurrences(of: "100x100", with: "600x600"), year: Int((song.releaseDate ?? "").prefix(4)) ?? 0,
+                                         trackCount: song.trackCount ?? 0, isSingle: title.hasSuffix(" - Single"), isClean: song.collectionExplicitness == "cleaned"))
+            }
+        }
+        return found
     }
 
     private static func keep(_ answer: Answer, _ id: String) -> Answer {

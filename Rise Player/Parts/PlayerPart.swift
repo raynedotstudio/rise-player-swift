@@ -50,7 +50,7 @@ enum PlayerPart {
         add("slower", "Slower", "tortoise", { hasMedia }, nil) { player.stepSpeed(faster: false) }
         add("faster", "Faster", "hare", { hasMedia }, nil) { player.stepSpeed(faster: true) }
         add("queue", "Queue", "list.bullet", { hasMedia }, { isShown(.queue) }) { show(.queue) }
-        add("lyrics", "Lyrics", "quote.bubble", { hasMedia && !isVideo }, { isShown(.lyrics) }) { show(.lyrics) }
+        add("lyrics", "Lyrics", "quote.bubble", { hasMedia && !isVideo && Extensions.shared.has(.lyrics) }, { isShown(.lyrics) }) { show(.lyrics) }
         add("nowPlaying", "Now Playing", "play.rectangle", { hasMedia }, { root?.isShowingPlayer ?? false }) { root?.togglePlayer() }
         add("compactOverlay", "Pop-Out Player", "pip.enter", { hasMedia }, { PopOut.shared.isShown }) { PopOut.shared.toggle() }
         add("fullScreen", "Full Screen", "arrow.up.left.and.arrow.down.right", { hasMedia }, { root?.view.window?.styleMask.contains(.fullScreen) ?? false }) {
@@ -104,12 +104,12 @@ enum PlayerPart {
     }
 
     private static func looks() {
-        Commands.add("visualiser", "Show Visualiser", "waveform.path.ecg.rectangle", available: { hasMedia && !isVideo }, on: { Settings.shared.bool("Player.VisualiserMode") }) {
+        Commands.add("visualiser", "Show Visualiser", "waveform.path.ecg.rectangle", available: { hasMedia && !isVideo && Extensions.shared.has(.visualiser) }, on: { Settings.shared.bool("Player.VisualiserMode") }) {
             let on = !Settings.shared.bool("Player.VisualiserMode")
             if on { Hearing.want() }
             Settings.shared.set("Player.VisualiserMode", on)
             if on { root?.showPlayer() }
         }
-        Commands.add("visualisers", "Choose Visualiser…", "square.grid.2x2") { VisualiserPicker.show() }
+        Commands.add("visualisers", "Choose Visualiser…", "square.grid.2x2", available: { Extensions.shared.has(.visualiser) }) { Extensions.shared.ask("visualiser.choose") }
     }
 }

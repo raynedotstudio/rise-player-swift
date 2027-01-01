@@ -104,7 +104,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         table.play = { [weak self] in self?.jumpToSelected() }
         table.remove = { [weak self] in self?.remove(self?.table.selectedRowIndexes.map { $0 } ?? []) }
         table.takes = { [weak self] event in self?.nudge(event) ?? false }
-        table.makeMenu = { [weak self] in self?.menu() }
+        table.makeMenu = { [weak self] in self.flatMap { $0.menu($0.table.clickedRow) } }
         table.registerForDraggedTypes([Self.dragged, .fileURL])
         table.setAccessibilityLabel("Queue")
         let scroll = NSScrollView()
@@ -293,8 +293,17 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         let id = NSUserInterfaceItemIdentifier("row")
         let view = tableView.makeView(withIdentifier: id, owner: nil) as? QueueRow ?? QueueRow()
         view.identifier = id
+        view.play = { [weak self] view in self?.at(view) { self?.player.jump(to: $1) } }
+        view.remove = { [weak self] view in self?.at(view) { row, _ in self?.remove([row]) } }
+        view.more = { [weak self] view, button in self?.at(view) { row, _ in self?.menu(row)?.drop(from: button) } }
         view.show(songs[row], isSuggested: tab == .upNext && SmartQueue.added.contains(songs[row].paths.first ?? ""))
         return view
+    }
+
+    /// Where a row is by now, and the song's place in the queue.
+    private func at(_ view: NSView, _ act: (_ row: Int, _ position: Int) -> Void) {
+        let row = table.row(for: view)
+        if shown.indices.contains(row) { act(row, shown[row]) }
     }
 
     @objc private func jump() { if shown.indices.contains(table.clickedRow) { player.jump(to: shown[table.clickedRow]) } }
@@ -317,8 +326,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         NSMenu.brief(items).drop(from: more)
     }
 
-    private func menu() -> NSMenu? {
-        let row = table.clickedRow
+    private func menu(_ row: Int) -> NSMenu? {
         guard shown.indices.contains(row) else { return nil }
         let rows = table.selectedRowIndexes.contains(row) ? table.selectedRowIndexes.map { $0 } : [row]
         let picked = rows.filter(shown.indices.contains).map { shown[$0] }, song = songs[row]
@@ -443,6 +451,11 @@ private final class QueueRow: NSView {
     private let artist = label("", 12, .regular, .secondaryLabelColor)
     private let length = label("", 11, .regular, .secondaryLabelColor)
     private let suggested = NSImageView(image: symbol("sparkles", 11) ?? NSImage())
+    private let shade = FillView(.black.withAlphaComponent(0.5), corners: 4)
+    private var actions = NSStackView()
+    /// What its buttons do, which are there while the pointer is on it.
+    var play: ((NSView) -> Void)?, remove: ((NSView) -> Void)?, more: ((NSView, NSView) -> Void)?
+    private var isPointedAt = false { didSet { if isPointedAt != oldValue { arrange() } } }
 
     init() {
         super.init(frame: .zero)
@@ -453,18 +466,57 @@ private final class QueueRow: NSView {
         suggested.toolTip = "Added by Smart queue"
         suggested.setAccessibilityLabel("Added by Smart queue")
         add(cover, names, suggested, length)
+        let start = IconButton("play.fill", "Play", side: 38, points: 15) { [weak self] in self.map { $0.play?($0) } }
+        start.tint = .white
+        let drop = IconButton("xmark", "Remove from queue", side: 26, points: 11) { [weak self] in self.map { $0.remove?($0) } }
+        weak var button: IconButton?
+        let menu = IconButton("ellipsis", "More", side: 26, points: 13) { [weak self] in if let self, let button { more?(self, button) } }
+        button = menu
+        actions = stack(.horizontal, 2, [drop, menu])
+        shade.add(start)
+        start.fill(shade)
+        add(shade, actions)
+        shade.fill(cover)
+        activate(actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14), actions.centerYAnchor.constraint(equalTo: centerYAnchor))
+        arrange()
         cover.size(38, 38)
         activate(cover.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18), cover.centerYAnchor.constraint(equalTo: centerYAnchor),
                  names.leadingAnchor.constraint(equalTo: cover.trailingAnchor, constant: 10), names.centerYAnchor.constraint(equalTo: centerYAnchor),
-                 names.trailingAnchor.constraint(lessThanOrEqualTo: suggested.leadingAnchor, constant: -4),
+                 names.trailingAnchor.constraint(lessThanOrEqualTo: suggested.leadingAnchor, constant: -4), names.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -4),
                  suggested.trailingAnchor.constraint(equalTo: length.leadingAnchor, constant: -6), suggested.centerYAnchor.constraint(equalTo: centerYAnchor),
                  length.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20), length.centerYAnchor.constraint(equalTo: centerYAnchor))
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private func arrange() {
+        shade.isHidden = !isPointedAt
+        actions.isHidden = !isPointedAt
+        length.isHidden = isPointedAt
+        suggested.isHidden = isPointedAt || !isSuggested
+    }
+
+    private var isSuggested = false
+
+    /// Also asked as the list is scrolled, when rows pass under a pointer that stays where it is.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        lookForPointer()
+    }
+
+    private func lookForPointer() {
+        guard let window, window.isKeyWindow else { isPointedAt = false; return }
+        isPointedAt = visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { isPointedAt = true }
+    override func mouseExited(with event: NSEvent) { isPointedAt = false }
+
     func show(_ song: Entry, isSuggested: Bool) {
-        suggested.isHidden = !isSuggested
+        self.isSuggested = isSuggested
+        arrange()
         cover.symbol = song.isVideo ? "film" : "music.note"
         cover.show(song.paths.first)
         title.stringValue = song.title

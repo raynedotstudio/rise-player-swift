@@ -15,25 +15,40 @@ final class Extensions {
         let id: String
         var handle: OpaquePointer?
         var events: Set<String> = []
+        /// What it may be asked for.
+        var handles: Set<String> = []
         var isGone = false
+        /// It came with the app.
+        var isOwn = false
         init(_ id: String) { self.id = id }
     }
+
+    /// One that the catalogue has.
+    struct Offer { var url: String; var listing: Installed }
 
     private struct Item { var owner: Running; var title: String; var command: String }
 
     private let host: JSON = ["root": Folders.state + "/Extensions"]
     private var running: [Running] = []
     private var items: [Item] = []
-    private var follow: AnyCancellable?
+    private var follow: Set<AnyCancellable> = []
+    /// What came back from those that were asked just now.
+    private var answers: [UInt64: Any] = [:]
+    private var attached: [String: AnyObject] = [:]
+    private var last: UInt64 = 0
+    private var ejectable: Set<String> = []
+    private let pictures = ExtensionPictures(), activities = ExtensionActivities()
+    /// The panels with lyrics that are open, and how each is closed.
+    private var panels: [(panel: () -> NSViewController?, close: () -> Void)] = []
 
-    private func ask(_ method: String, _ args: JSON = [:]) throws -> Any? {
+    private func store(_ method: String, _ args: JSON = [:]) throws -> Any? {
         let answer = Core.object(try Core.call(method, args.merging(["host": host]) { a, _ in a })) as? JSON
         for line in answer?["log"] as? [String] ?? [] { NSLog("Extensions: %@", line) }
         return answer?["value"].flatMap { $0 is NSNull ? nil : $0 }
     }
 
     var installed: [Installed] {
-        ((try? ask("extensions.installed")) as? [JSON] ?? []).map(read)
+        ((try? store("extensions.installed")) as? [JSON] ?? []).map(read)
     }
 
     private func read(_ one: JSON) -> Installed {
@@ -42,43 +57,166 @@ final class Extensions {
                          icon: one["icon"] as? String, isRunning: running.contains { $0.id == id && !$0.isGone })
     }
 
-    /// Without a folder of extensions there is nothing to do, and nothing is done.
+    /// Without a folder of extensions there is nothing to look through. Those that came with the app are only for who
+    /// has not installed another version.
     func start() {
-        guard FileManager.default.fileExists(atPath: host["root"] as? String ?? "") else { return }
-        _ = try? ask("extensions.begin")
-        for one in (try? ask("extensions.start")) as? [JSON] ?? [] {
-            if let id = one["id"] as? String, let prepared = one["prepared"] as? JSON { load(id, prepared) }
+        if FileManager.default.fileExists(atPath: host["root"] as? String ?? "") {
+            _ = try? store("extensions.begin")
+            for one in (try? store("extensions.start")) as? [JSON] ?? [] {
+                if let id = one["id"] as? String, let prepared = one["prepared"] as? JSON { load(id, prepared) }
+            }
+        }
+        let own = own.filter { one in !running.contains { $0.id == one.listing.id } }
+        guard !own.isEmpty else { return }
+        let taken = Set(installed.filter { $0.runtime == "native" }.map(\.id))
+        for one in own where !taken.contains(one.listing.id) {
+            guard let data = (try? store("extensions.dataFolder", ["id": one.listing.id])) as? String else { continue }
+            do { try load(one.listing.id, path: one.library, data: data, isOwn: true) } catch { NSLog("The extension %@ did not start: %@", one.listing.id, error.localizedDescription) }
         }
     }
 
+    /// Those in the app itself, which whoever signed it vouches for. Most builds have none.
+    private var own: [(listing: Installed, library: String)] {
+        guard let root = Bundle.main.resourcePath.map({ $0 + "/Extensions" }), let names = try? FileManager.default.contentsOfDirectory(atPath: root) else { return [] }
+        return names.sorted().compactMap { name in
+            let folder = root + "/" + name
+            guard let data = FileManager.default.contents(atPath: folder + "/manifest.json"), let manifest = Core.object(data) as? JSON, let id = manifest["id"] as? String,
+                  let entry = ((manifest["platforms"] as? JSON)?["osx"] as? JSON)?["entry"] as? String else { return nil }
+            return (Installed(id: id, name: manifest["name"] as? String ?? id, version: manifest["version"] as? String ?? "", runtime: "native", icon: folder + "/icon.png",
+                              isRunning: running.contains { $0.id == id && $0.isOwn }), folder + "/" + entry)
+        }
+    }
+
+    /// Those that came with the app and run.
+    var included: [Installed] { own.map(\.listing).filter(\.isRunning) }
+
     private func load(_ id: String, _ prepared: JSON) {
         guard prepared["runtime"] as? String == "native", let folder = prepared["folder"] as? String, let entry = prepared["entry"] as? String,
-              let data = (try? ask("extensions.dataFolder", ["id": id])) as? String else { return }
+              let data = (try? store("extensions.dataFolder", ["id": id])) as? String else { return }
         do { try load(id, path: (folder as NSString).appendingPathComponent(entry), data: data) } catch {
             NSLog("The extension %@ did not start: %@", id, error.localizedDescription)
         }
     }
 
-    func load(_ id: String, path: String, data: String) throws {
+    func load(_ id: String, path: String, data: String, isOwn: Bool = false) throws {
         let one = Running(id)
+        one.isOwn = isOwn
         try Core.check(rise_native_extension_load(path, data, { context, asked, name, json, token in
             guard let context else { return }
             let one = Unmanaged<Running>.fromOpaque(context).takeUnretainedValue()
             let said = (Int(asked), name.map { String(cString: $0) } ?? "", json.map { String(cString: $0) })
-            // It asks from any thread, and even while it is being started.
+            // It asks from any thread, and even while it is being started. What it hands over is only there during the call.
+            if Thread.isMainThread { return MainActor.assumeIsolated { Extensions.shared.asked(one, said.0, said.1, said.2, token) } }
+            guard said.0 != 6, said.0 != 7 else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated { Extensions.shared.asked(one, said.0, said.1, said.2, token) } }
         }, Unmanaged.passRetained(one).toOpaque(), &one.handle))
-        try Core.check(rise_native_extension_start(one.handle))
+        // It may have said what it handles by the time it turns out that it does not start.
         running.append(one)
-        if follow == nil {
-            follow = Player.shared.$now.sink { now in MainActor.assumeIsolated { Extensions.shared.tell(now) } }
+        do { try Core.check(rise_native_extension_start(one.handle)) } catch {
+            running.removeAll { $0 === one }
+            throw error
         }
-        NotificationCenter.default.post(name: .extensionsChanged, object: nil)
+        listen()
+        changed()
+    }
+
+    private func listen() {
+        guard follow.isEmpty else { return }
+        let player = Player.shared
+        player.$now.sink { now in MainActor.assumeIsolated { Extensions.shared.tell(now) } }.store(in: &follow)
+        // All of them are as they will be by the next turn of the loop.
+        player.$isPlaying.map { _ in }.merge(with: player.$isBusy.map { _ in }, player.$duration.map { _ in }, player.$accent.map { _ in })
+            .receive(on: RunLoop.main).sink { _ in MainActor.assumeIsolated { Extensions.shared.tellState() } }.store(in: &follow)
+    }
+
+    /// What extensions bring shows up, or goes away, wherever it has a place.
+    private func changed() {
+        let centre = NotificationCenter.default
+        centre.post(name: .extensionsChanged, object: nil)
+        for key in ["Player.TransportLayout", "Player.VisualiserMode"] { centre.post(name: .settingChanged, object: key) }
+    }
+
+    /// Tells those that want to hear of it.
+    private func tell(_ event: String, _ payload: JSON, only: Running? = nil) {
+        for one in running where one.events.contains(event) && !one.isGone && (only == nil || only === one) { _ = rise_native_extension_deliver(one.handle, event, Core.text(payload)) }
+    }
+
+    private func tellState(only: Running? = nil) {
+        let player = Player.shared
+        tell("player.state", ["isPlaying": player.isPlaying, "isBusy": player.isBusy, "durationMs": player.duration, "accent": player.accent?.hex ?? NSNull()], only: only)
+    }
+
+    // MARK: What they bring
+
+    /// What the app has a place for, by the request that makes it.
+    enum Part: String {
+        case lyrics = "lyrics.panel", lyricsMenu = "lyrics.menu", lyricsText = "lyrics.text", visualiser = "visualiser.view", tags = "amm.open", devicePage = "devices.page"
+    }
+
+    func has(_ part: Part) -> Bool { has(part.rawValue) }
+    func has(_ name: String) -> Bool { owner(name) != nil }
+    private func owner(_ name: String) -> Running? { running.last { $0.handles.contains(name) && !$0.isGone } }
+
+    /// Asks for something that is at hand, and nil when nobody has it.
+    @discardableResult
+    func ask(_ name: String, _ args: JSON = [:]) -> Any? {
+        guard let owner = owner(name) else { return nil }
+        last += 1
+        let token = last
+        _ = rise_native_extension_invoke(owner.handle, name, Core.text(args), token)
+        return answers.removeValue(forKey: token)
+    }
+
+    /// The same for a view, a menu or another object.
+    func make(_ part: Part, _ args: JSON = [:]) -> AnyObject? { make(part.rawValue, args) }
+
+    private func make(_ name: String, _ args: JSON = [:]) -> AnyObject? {
+        ask(name, args)
+        return attached.removeValue(forKey: name)
+    }
+
+    func lyrics(isCompact: Bool, close: @escaping () -> Void) -> NSViewController {
+        guard let made = make(.lyrics, ["isCompact": isCompact, "canPin": !isCompact]) as? NSViewController else { return NSViewController() }
+        panels.removeAll { $0.panel() == nil }
+        panels.append(({ [weak made] in made }, close))
+        return made
+    }
+
+    func settings(_ name: String) -> [SettingsGroup] {
+        (make(name) as? [RiseSettingsGroup] ?? []).map { group in
+            SettingsGroup(group.title, note: group.note, group.rows.map { row in
+                var made = SettingsRow(title: row.title, details: row.details, keys: row.keys, words: row.words, isWide: row.isWide) {
+                    let control = row.makeControl()
+                    return (control.view, { control.sync() })
+                }
+                made.isEnabled = { row.isEnabled }
+                made.isShown = { row.isShown }
+                return made
+            })
+        }
+    }
+
+    func canEject(_ page: CustomPage) -> Bool { ejectable.contains(page.id) }
+
+    /// The places of an extension in the sidebar: devices that are plugged in.
+    private func show(pages found: [JSON]) {
+        let pages = found.compactMap { one -> CustomPage? in
+            guard let id = one["id"] as? String else { return nil }
+            return CustomPage(id: id, title: one["title"] as? String ?? "", symbol: one["symbol"] as? String ?? "externaldrive") {
+                Extensions.shared.make(.devicePage, ["page": id]) as? PageViewController ?? PageViewController()
+            }
+        }
+        ejectable = Set(found.filter { $0["canEject"] as? Bool == true }.compactMap { $0["id"] as? String })
+        let gone = Places.devices.filter { !pages.contains($0) }
+        // Pages are told apart by their ids only, so another name needs the list made anew.
+        if pages == Places.devices { Places.devices = [] }
+        Places.devices = pages
+        if case .custom(let page) = RootViewController.current?.page, gone.contains(page) { RootViewController.current?.go(.home, remember: false) }
     }
 
     private func tell(_ now: NowPlaying?) {
         let media: JSON = ["path": now?.path ?? "", "title": now?.title ?? "", "artist": now?.artist ?? "", "album": now?.album ?? "", "isVideo": now?.isVideo ?? false]
-        for one in running where one.events.contains("player.currentMedia") && !one.isGone { _ = rise_native_extension_deliver(one.handle, "player.currentMedia", Core.text(media)) }
+        tell("player.currentMedia", media)
     }
 
     private func asked(_ one: Running, _ kind: Int, _ name: String, _ json: String?, _ token: UInt64) {
@@ -88,9 +226,18 @@ final class Extensions {
         case 0: _ = act(name, payload)
         case 1:
             one.events.insert(name)
-            if name == "player.currentMedia", Player.shared.now != nil { tell(Player.shared.now) }
+            // It can't be told anything before it has started.
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                if name == "player.currentMedia", Player.shared.now != nil { self.tell(Player.shared.now) }
+                if name == "player.state" { self.tellState(only: one) }
+            } }
+        case 2: one.handles.insert(name)
+        case 5: if let payload, !(payload is NSNull) { answers[token] = payload }
+        case 6: attached[name] = UnsafeRawPointer(bitPattern: UInt(token)).map { Unmanaged<AnyObject>.fromOpaque($0).takeUnretainedValue() }
+        case 7: UnsafeMutablePointer<UnsafeMutableRawPointer?>(bitPattern: UInt(token))?.pointee = give(name)
         case 3:
-            if act(name, payload) { _ = rise_native_extension_reply(one.handle, token, nil) } else { answer(one, name, payload, token) }
+            if let answer = ExtensionServices.now[name] { _ = rise_native_extension_reply(one.handle, token, Core.text(answer(payload as? JSON ?? [:]) ?? NSNull())) }
+            else if act(name, payload) { _ = rise_native_extension_reply(one.handle, token, nil) } else { answer(one, name, payload, token) }
         case 4:
             guard let item = payload as? JSON, let title = item["title"] as? String, let command = item["command"] as? String else { return }
             items.append(Item(owner: one, title: title, command: command))
@@ -98,10 +245,35 @@ final class Extensions {
         }
     }
 
+    /// Something of the app's that is no JSON. Only the list of songs is for the one who asks to keep.
+    private func give(_ name: String) -> UnsafeMutableRawPointer? {
+        let lend = { (object: AnyObject?) in object.map { Unmanaged.passUnretained($0).toOpaque() } }
+        switch name {
+        case "core.settings": return UnsafeMutableRawPointer(Settings.shared.handle)
+        case "core.lyricsClock": return Player.shared.clock.handle.map { UnsafeMutableRawPointer($0) }
+        case "player.activities": return lend(activities)
+        case "player.pictures": return lend(pictures)
+        case "player.window": return lend(ToolWindows.main)
+        case "player.frontWindow":
+            let settings = SettingsWindow.window.flatMap { $0.isKeyWindow ? $0 : nil }
+            return lend(settings ?? PopOut.shared.window ?? ToolWindows.main)
+        case "player.songList": return Unmanaged.passRetained(ExtensionList()).toOpaque()
+        default: return nil
+        }
+    }
+
+    func closePanel() { (panels.last { $0.panel()?.viewIfLoaded?.window != nil })?.close() }
+    func setPages(_ args: JSON) { show(pages: args["pages"] as? [JSON] ?? []) }
+
     /// One of the core's functions that are open to extensions. It may read a file.
     private func answer(_ one: Running, _ name: String, _ payload: Any?, _ token: UInt64) {
         Task {
             let asked = payload as? JSON ?? [:]
+            if let later = ExtensionServices.later[name] {
+                let found = await later(asked)
+                _ = rise_native_extension_reply(one.handle, token, found.map(Core.text))
+                return
+            }
             let found = try? await away { () -> String? in
                 guard name == "core.call" else { return nil }
                 let args: JSON = ["method": asked["method"] ?? "", "args": asked["args"] ?? NSNull()]
@@ -154,7 +326,7 @@ final class Extensions {
     }
 
     func offer(_ path: String) {
-        guard let one = ((try? ask("extensions.read", ["path": path])) as? JSON).map(read) else { return tell("This isn’t an extension", "Choose an extension for Rise Player, which ends in .rmpx.") }
+        guard let one = ((try? store("extensions.read", ["path": path])) as? JSON).map(read) else { return tell("This isn’t an extension", "Choose an extension for Rise Player, which ends in .rmpx.") }
         guard one.runtime == "native" else { return tell("“\(one.name)” needs Windows", "Extensions that were made for the Windows app can’t run on a Mac.") }
         let alert = NSAlert()
         alert.messageText = "Install “\(one.name)” \(shownVersion(one.version))?"
@@ -166,11 +338,44 @@ final class Extensions {
 
     func install(_ path: String) {
         do {
-            guard let one = (try ask("extensions.install", ["path": path]) as? JSON).map(read) else { return }
-            if one.isRunning { return tell("“\(one.name)” was updated", "The new version starts the next time you open Rise Player.") }
-            if let prepared = try ask("extensions.prepare", ["id": one.id]) as? JSON { load(one.id, prepared) }
+            guard let one = (try store("extensions.install", ["path": path]) as? JSON).map(read) else { return }
+            try begin(one)
         } catch { tell("The extension couldn’t be installed", error.localizedDescription) }
-        NotificationCenter.default.post(name: .extensionsChanged, object: nil)
+        changed()
+    }
+
+    /// Starts one that was just put in place, unless an earlier version of it is running.
+    private func begin(_ one: Installed) throws {
+        if one.isRunning { return tell("“\(one.name)” was updated", "The new version starts the next time you open Rise Player.") }
+        if let prepared = try store("extensions.prepare", ["id": one.id]) as? JSON { load(one.id, prepared) }
+    }
+
+    // MARK: The catalogue
+
+    /// Those for a Mac that are newer than what is installed, and those that are not installed at all.
+    func offers(withMissing: Bool) async -> [Offer] {
+        guard Streaming.isOnline, let data = try? await Streaming.shared.ask("newerExtensions", ["host": host, "withMissing": withMissing]) else { return [] }
+        return (Core.object(data) as? [JSON] ?? []).compactMap { one in (one["url"] as? String).map { Offer(url: $0, listing: read(one)) } }.filter { $0.listing.runtime == "native" }
+    }
+
+    /// Only asked with something installed, as reading the catalogue downloads each package in it.
+    func lookForUpdates() async {
+        guard !installed.isEmpty else { return }
+        let found = await offers(withMissing: false)
+        guard !found.isEmpty else { return }
+        Notices.show("Extension updates available", found.map(\.listing.name).joined(separator: ", "), symbol: "puzzlepiece.extension", action: "Show") { ExtensionCatalogue.show() }
+    }
+
+    func install(_ offer: Offer) async -> Bool {
+        do {
+            let data = try await Streaming.shared.ask("installExtension", ["host": host, "url": offer.url])
+            if let one = (Core.object(data) as? JSON).map(read) { try begin(one) }
+        } catch {
+            tell("The extension couldn’t be installed", error.localizedDescription)
+            return false
+        }
+        changed()
+        return true
     }
 
     func remove(_ one: Installed) {
@@ -181,9 +386,12 @@ final class Extensions {
         alert.addButton(withTitle: "Cancel")
         show(alert) { answer in
             guard answer == .alertFirstButtonReturn else { return }
-            do { _ = try self.ask("extensions.remove", ["id": one.id]) } catch { return self.tell("The extension couldn’t be removed", error.localizedDescription) }
-            self.running.filter { $0.id == one.id }.forEach { $0.isGone = true }
-            NotificationCenter.default.post(name: .extensionsChanged, object: nil)
+            do { _ = try self.store("extensions.remove", ["id": one.id]) } catch { return self.tell("The extension couldn’t be removed", error.localizedDescription) }
+            self.running.filter { $0.id == one.id }.forEach {
+                $0.isGone = true
+                if $0.handles.contains(Part.devicePage.rawValue) { self.show(pages: []) }
+            }
+            self.changed()
         }
     }
 
@@ -201,9 +409,11 @@ final class Extensions {
 
 final class ExtensionsView: ToolList {
     init() {
-        let add = ActionButton(title: "Install Extension…", image: nil) { Extensions.shared.choose() }
+        let add = ActionButton(title: "Install from File…", image: nil) { Extensions.shared.choose() }
         add.bezelStyle = .push
-        super.init(.extensionsChanged, buttons: [add], hint: "Extensions for the Mac end in .rmpx and are signed by Rise. Those of the Windows app can’t run here; info and tags, converting and devices are part of Rise Player on the Mac.")
+        let browse = ActionButton(title: "Browse Extensions…", image: nil) { ExtensionCatalogue.show() }
+        browse.bezelStyle = .push
+        super.init(.extensionsChanged, buttons: [browse, add], hint: "Lyrics, visualisers, editing info and tags, converting, and devices all come as extensions. They end in .rmpx and are signed by Rise.")
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -211,7 +421,9 @@ final class ExtensionsView: ToolList {
     override func take(_ files: [String]) { if let first = files.first { Extensions.shared.offer(first) } }
 
     override var rows: [Row] {
-        Extensions.shared.installed.map { one in
+        Extensions.shared.included.map { one in
+            Row(picture: one.icon.flatMap(NSImage.init(contentsOfFile:)) ?? symbol("puzzlepiece.extension", 16), title: one.name, detail: "Version \(shownVersion(one.version)), included with this copy of Rise Player", remove: nil)
+        } + Extensions.shared.installed.map { one in
             let state = one.runtime != "native" ? "Needs Windows" : one.isRunning ? "Version \(shownVersion(one.version))" : "Version \(shownVersion(one.version)), not running"
             return Row(picture: one.icon.flatMap(NSImage.init(contentsOfFile:)) ?? symbol("puzzlepiece.extension", 16), title: one.name, detail: state) { Extensions.shared.remove(one) }
         }

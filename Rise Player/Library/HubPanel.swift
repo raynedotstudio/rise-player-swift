@@ -87,6 +87,7 @@ final class HubPanel: NSViewController, PanelHost {
                  edge.leadingAnchor.constraint(equalTo: holder.leadingAnchor), edge.topAnchor.constraint(equalTo: holder.topAnchor), edge.bottomAnchor.constraint(equalTo: holder.bottomAnchor), edge.widthAnchor.constraint(equalToConstant: 6))
         Player.shared.$now.receive(on: RunLoop.main).sink { [weak self] _ in if self?.panel?.applies == false { self?.show(nil) } }.store(in: &follow)
         Player.shared.$accent.receive(on: RunLoop.main).sink { [weak self] _ in self?.tint() }.store(in: &follow)
+        NotificationCenter.default.publisher(for: .extensionsChanged).receive(on: RunLoop.main).sink { [weak self] _ in if self?.panel?.applies == false { self?.show(nil) } }.store(in: &follow)
         NotificationCenter.default.publisher(for: .settingChanged).receive(on: RunLoop.main).sink { [weak self] note in
             guard let self, let key = note.object as? String else { return }
             if key.hasPrefix("Look.") { tint() }
@@ -160,7 +161,7 @@ final class HubPanel: NSViewController, PanelHost {
         let shut = { [weak self] in self?.show(nil) ?? () }
         let made: NSViewController = switch new {
         case .queue: QueuePanel(close: shut)
-        case .lyrics: LyricsPanel(close: shut)
+        case .lyrics: Extensions.shared.lyrics(isCompact: false, close: shut)
         case .settings: SettingsPanel(close: shut)
         case .video: VideoPanel(close: shut)
         }

@@ -23,7 +23,11 @@ final class CoverGrid: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        alphaValue = 0.34
+        alphaValue = 0.3
+        // Drawn very small and then as large as it is, all of it is soft, also where two covers meet. Words lie on it.
+        floor.shouldRasterize = true
+        floor.rasterizationScale = 0.06
+        floor.minificationFilter = .trilinear
         layer?.addSublayer(floor)
         var depth = CATransform3DIdentity
         depth.m34 = -1 / 700
@@ -57,7 +61,7 @@ final class CoverGrid: NSView {
         reading?.cancel()
         guard covers.count > 1 else { return clear() }
         let side = Self.side(covers.count), scale = window?.backingScaleFactor ?? 2
-        let pixels = Int(min(max((bounds.width > 0 ? bounds.width : 1000) / CGFloat(side) * scale, 120), 360))
+        let pixels = Int(min(max((bounds.width > 0 ? bounds.width : 1000) / CGFloat(side) * scale / 3, 64), 128))
         reading = Task { [weak self] in
             // Few at a time, as what is in front of them counts for more.
             var found: [Int: CGImage] = [:], next = 0
@@ -109,8 +113,13 @@ final class CoverGrid: NSView {
         canvas.interpolationQuality = .high
         let scale = CGFloat(side) / CGFloat(min(whole.width, whole.height)), wide = CGFloat(whole.width) * scale, tall = CGFloat(whole.height) * scale
         canvas.draw(whole, in: CGRect(x: (CGFloat(side) - wide) / 2, y: (CGFloat(side) - tall) / 2, width: wide, height: tall))
-        return canvas.makeImage()
+        guard let sharp = canvas.makeImage() else { return nil }
+        // Only its colours and large shapes are left, as its letters would be read along with those of the page.
+        let input = CIImage(cgImage: sharp)
+        return softener.createCGImage(input.clampedToExtent().applyingGaussianBlur(sigma: Double(side) / 11), from: input.extent)
     }
+
+    private nonisolated static let softener = CIContext(options: [.cacheIntermediates: false])
 
     // MARK: Laying it out
 

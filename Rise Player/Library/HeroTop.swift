@@ -11,7 +11,8 @@ final class HeroButtons: NSStackView {
         orientation = .horizontal
         spacing = 8
         views.forEach(addArrangedSubview)
-        setClippingResistancePriority(.init(200), for: .horizontal)
+        // More than the words beside them hug theirs: a row no wider than a short title has buttons that are seen but cannot be pressed.
+        setClippingResistancePriority(.init(490), for: .horizontal)
     }
 
     required init?(coder: NSCoder) { fatalError() }

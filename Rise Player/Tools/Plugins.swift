@@ -61,7 +61,7 @@ extension Notification.Name {
 
 /// A list in the settings, of things that can be added and removed. It is as tall as what is in it.
 class ToolList: NSView {
-    struct Row { var picture: NSImage; var title: String; var detail: String; var remove: () -> Void }
+    struct Row { var picture: NSImage; var title: String; var detail: String; var remove: (() -> Void)? }
 
     private let box = FillView(.quaternarySystemFill, corners: 10)
     private let column = stack(.vertical, 0, [])
@@ -121,7 +121,8 @@ class ToolList: NSView {
         let detail = label(row.detail, 11, .regular, .secondaryLabelColor)
         detail.isHidden = row.detail.isEmpty
         let words = stack(.vertical, 1, [label(row.title), detail])
-        let remove = IconButton("trash", "Remove \(row.title)", side: 28, points: 13, action: row.remove)
+        let remove = IconButton("trash", "Remove \(row.title)", side: 28, points: 13, action: row.remove ?? {})
+        remove.isHidden = row.remove == nil
         remove.refusesFirstResponder = false
         remove.tint = .secondaryLabelColor
         view.add(picture, words, remove)

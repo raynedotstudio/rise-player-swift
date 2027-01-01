@@ -245,71 +245,29 @@ enum PlaybackMenus {
             + (Commands.all["smartQueue"] == nil ? [] : [.separator(), command("smartQueue")]))
     }
 
-    static func lyricsFrom() -> NSMenuItem {
-        submenu("Look for Lyrics In", "magnifyingglass", LyricsFinder.Service.allCases.map { service in ActionItem(service.title) { SongLyrics.shared.choose(service) } }).enabled(hasMedia && !isVideo)
-    }
-
-    static func lyricsActions() -> [NSMenuItem] {
-        let lyrics = SongLyrics.shared
-        let has = lyrics.sheet != nil, can = hasMedia && !isVideo
-        return [ActionItem("Search Again", "arrow.clockwise") { lyrics.searchAgain() }.enabled(can), lyricsFrom(), .separator(),
-                ActionItem("Open Lyrics File…", "folder") { Actions.openLyrics() }.enabled(can), ActionItem("Save Lyrics As…", "square.and.arrow.down") { Actions.saveLyrics() }.enabled(lyrics.canKeep),
-                ActionItem("Save Lyrics in Song", "music.note") { lyrics.embed() }.enabled(lyrics.canEmbed), ActionItem("Copy All Lyrics", Icon.copy) { lyrics.copy() }.enabled(has)]
-    }
-
-    /// How they look, for whoever has them open.
-    static func lyricsText() -> NSMenuItem {
-        let lyrics = SongLyrics.shared
-        let family = lyrics.settings["fontFamily"] as? String ?? ""
-        func pick(_ title: String, _ key: String, _ all: [(String, Any)]) -> NSMenuItem {
-            submenu(title, nil, all.map { name, value in ActionItem(name, on: (lyrics.settings[key] as? NSObject) == (value as? NSObject)) { lyrics.change([key: value]) } })
-        }
-        let byWord = lyrics.settings["wordSync"] as? Bool ?? true
-        /// To ask for these has the system read every font there is.
-        func later(_ title: String, _ make: @escaping () -> NSMenu) -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.submenu = LaterMenu { let made = make(), items = made.items; made.removeAllItems(); return items }
-            return item
-        }
-        return submenu("Text", "textformat.size", [
-            later("Font") { pick("Font", "fontFamily", [("Default", "")] + Fonts.families.map { ($0, $0) }).submenu! },
-            pick("Size", "fontSize", [16, 20, 24, 28, 32, 40].map { ("\($0)", $0) }),
-            later("Weight") {
-                let weights = Fonts.weights(family).map(\.0)
-                return pick("Weight", "fontWeight", (weights.isEmpty ? ["Light", "Normal", "Medium", "SemiBold", "Bold"] : weights).map { ($0, $0) }).submenu!
-            },
-            pick("Alignment", "textAlignment", [("Left", "Left"), ("Centre", "Center"), ("Right", "Right")]),
-            ActionItem("Highlight Word by Word", on: byWord) { lyrics.change(["wordSync": !byWord]) }, .separator(),
-            ActionItem("Reset Text") {
-                SettingsStore.reset(["fontFamily", "fontSize", "fontWeight", "textAlignment", "lineSpacing", "wordSync", "fadeInactiveLines", "showCredits"].map { "lyrics:" + $0 })
-            },
-        ])
-    }
-
     /// The settings of what is on screen.
     static func customise() -> NSMenuItem {
-        submenu("Customise", "slider.horizontal.3", [ActionItem("Visualiser…") { SettingsWindow.show(.visualiser) }, ActionItem("Now Playing…") { SettingsWindow.show(.nowPlaying) },
+        submenu("Customise", "slider.horizontal.3", (Extensions.shared.has(.visualiser) ? [ActionItem("Visualiser…") { SettingsWindow.show(.visualiser) }] : []) + [ActionItem("Now Playing…") { SettingsWindow.show(.nowPlaying) },
                                                      ActionItem("Playback Buttons…") { Commands.run("customise") }])
     }
 
-    /// The menu bar shows and hides them from its View menu.
-    static func lyrics(shows: Bool = true) -> NSMenuItem {
-        let lyrics = SongLyrics.shared
-        let offset = Int(lyrics.offset)
-        return submenu("Lyrics", "quote.bubble", (shows ? [showing("lyrics", "Lyrics"), .separator()] : []) + lyricsActions() + [.separator(), lyricsText(),
-            submenu("Timing", "timer", [NSMenuItem(title: offset == 0 ? "In Time" : "\(offset > 0 ? "+" : "")\(offset) ms", action: nil, keyEquivalent: "").enabled(false), .separator(),
-                                        ActionItem("Earlier") { lyrics.nudge(100) }, ActionItem("Later") { lyrics.nudge(-100) }, .separator(), ActionItem("Reset") { lyrics.nudge(-lyrics.offset) }.enabled(offset != 0)]).enabled(lyrics.sheet != nil)])
+    /// The extension's own, if there is one. The menu bar shows and hides the lyrics from its View menu.
+    static func lyrics(shows: Bool = true) -> [NSMenuItem] {
+        guard let menu = Extensions.shared.make(.lyricsMenu) as? NSMenu else { return [] }
+        let items = menu.items
+        menu.removeAllItems()
+        return [submenu("Lyrics", "quote.bubble", (shows ? [showing("lyrics", "Lyrics"), .separator()] : []) + items)]
     }
 
     static func visualiser() -> NSMenuItem {
-        submenu("Visualiser", "waveform.path.ecg.rectangle", [command("visualiser"), command("visualisers"), .separator(),
+        submenu("Visualiser", "waveform.path.ecg.rectangle", (Extensions.shared.has(.visualiser) ? [command("visualiser"), command("visualisers"), .separator()] : []) + [
             submenu("Glow Around Cover", "sun.max", [choice("Off", "Look.Glow", "Off"), choice("Steady", "Look.Glow", "Steady"),
                                                      ActionItem("Moves with the Beat", on: Settings.shared.string("Look.Glow") == "Beat" && Hearing.isWanted) { Hearing.want(); Settings.shared.set("Look.Glow", "Beat") }])])
     }
 
     /// Everything after the plain controls in the menu bar's Playback menu.
     static func all() -> [NSMenuItem] {
-        [command("shuffle"), repeats(), speed(), chapters(), .separator(), sound(), video(), subtitles(), .separator(), queue(), lyrics(shows: false), visualiser()]
+        [command("shuffle"), repeats(), speed(), chapters(), .separator(), sound(), video(), subtitles(), .separator(), queue()] + lyrics(shows: false) + [visualiser()]
     }
 
     /// For the bar and the page of what plays: only what applies to it, in a few groups. `hidden` are the controls that have no
@@ -321,7 +279,7 @@ enum PlaybackMenus {
         if !player.chapters.isEmpty { order.append(chapters()) }
         let left = hidden.contains(.time) ? [setting("Show Time Left", "Player.TimeRemaining")] : []
         var items: [NSMenuItem] = [submenu("Playback", "playpause", steps + [.separator()] + order + [.separator(), command("stopAfter")] + left + [.separator(), command("stop")]), sound()]
-        items += now.isVideo ? [shortVideo(), subtitles()] : [lyrics(), visualiser()]
+        items += now.isVideo ? [shortVideo(), subtitles()] : lyrics() + [visualiser()]
         if hidden.contains(.queue) { items.append(showing("queue", "Queue")) }
         items.append(.separator())
         if hidden.contains(.compactOverlay) { items.append(showing("compactOverlay", "Pop-Out Player")) }

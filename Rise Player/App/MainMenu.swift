@@ -87,7 +87,7 @@ enum MainMenu {
         let services = NSMenu()
         NSApp.servicesMenu = services
         return menu("Rise Player", [
-            [item("About Rise Player") { SettingsPart.about() }],
+            [item("About Rise Player") { SettingsPart.about() }, item("Check for Updates…") { Updates.shared.look(isAsked: true) }],
             [command("settings", nil, ","), command("streaming.accounts")],
             [holder("Services", services)],
             [standard("Hide Rise Player", #selector(NSApplication.hide(_:)), "h"),

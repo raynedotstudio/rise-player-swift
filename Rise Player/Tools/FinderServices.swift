@@ -13,13 +13,17 @@ final class FinderServices: NSObject {
         return urls.map(\.path).filter { Core.isMedia(URL(fileURLWithPath: $0)) }
     }
 
+    private func ask(_ name: String, _ files: [String], _ error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        if Extensions.shared.has(name) { Extensions.shared.ask(name, ["paths": files]) } else { error.pointee = "This needs the Advanced Metadata Manager extension, which you can get in Rise Player’s settings." }
+    }
+
     @objc func getInfo(_ board: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
         let files = files(board)
-        if files.isEmpty { error.pointee = "These aren’t music or video files." } else { InfoWindow.show(files) }
+        if files.isEmpty { error.pointee = "These aren’t music or video files." } else { ask("amm.open", files, error) }
     }
 
     @objc func convert(_ board: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
         let files = files(board)
-        if files.isEmpty { error.pointee = "These aren’t music or video files." } else { Convert.ask(files) }
+        if files.isEmpty { error.pointee = "These aren’t music or video files." } else { ask("amm.convert", files, error) }
     }
 }

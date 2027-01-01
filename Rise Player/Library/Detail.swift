@@ -101,10 +101,11 @@ final class AlbumPage: HeroPage {
 
     private func readCredits() async {
         let album = album
-        guard let page = await ServiceInfo.album(album.title, artist: album.artist), let found = page.credits, album.title == self.album.title else { return }
-        let isNew = credits?.lines != found.lines
-        credits = found
-        if let same = page.same, let count = found.count, count > songs.count, !songs.isEmpty {
+        guard let page = await ServiceInfo.album(album.title, artist: album.artist, song: songs.first?.title), album.title == self.album.title else { return }
+        let isNew = credits?.lines != page.credits?.lines
+        credits = page.credits
+        // Its page may not tell how many songs there are, and the search does.
+        if let same = page.same, case let count = page.credits?.count ?? same.trackCount, count > songs.count, !songs.isEmpty {
             whole = await OnlineLinks.whole(same)
         } else {
             whole = nil

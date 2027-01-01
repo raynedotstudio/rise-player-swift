@@ -8,6 +8,7 @@ enum CoreSettings {
 
     static let releases = "https://github.com/raynedotstudio/rise-player-core/releases"
     private static var stage = Stage.known
+    private static var hasLooked = false
     private static var waits: Bool { CoreFiles.next != CoreFiles.running }
 
     static var words: String {
@@ -71,6 +72,10 @@ enum CoreSettings {
                     }
                 }
                 button = made
+                if !hasLooked, Settings.shared.bool("App.CheckForUpdates"), Streaming.isOnline, !waits, case .known = stage {
+                    hasLooked = true
+                    Task { await act(show); show() }
+                }
                 let buttons = stack(.horizontal, 8, [spinner, made])
                 buttons.setHuggingPriority(.required, for: .horizontal)
                 let column = stack(.vertical, 5, [said, buttons])

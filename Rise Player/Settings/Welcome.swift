@@ -52,8 +52,8 @@ final class WelcomeSteps: NSViewController {
             Step(title: "Playback", details: "") {
                 [SettingsGroup("", find(.playback, ["Player.Crossfade.Enabled", "Player.SmartVolume"]))]
             },
-            Step(title: "Lyrics and Artist Info", details: "") {
-                [SettingsGroup("", [.toggle("lyrics:internetFallback", "Find lyrics online", "For songs that don’t have any. The song’s title, artist and album are sent to online services"),
+            Step(title: Extensions.shared.has(.lyrics) ? "Lyrics and Artist Info" : "Artist Info", details: "") {
+                [SettingsGroup("", [.toggle("lyrics:internetFallback", "Find lyrics online", "For songs that don’t have any. The song’s title, artist and album are sent to online services").shown { Extensions.shared.has(.lyrics) },
                                     .toggle("Internet.ArtistArt", "Get artist pictures and info from the internet", "Artist and album names are sent to online services")])]
             },
             Step(title: "Default Media Player", details: "macOS may ask you to confirm.") { [SettingsGroup("", DefaultPlayer.rows)] },

@@ -44,9 +44,25 @@ enum ServiceInfo {
 
     /// The album among the artist's own on Apple Music. One with only a like name is not the same, as others have albums of that name too.
     /// Another edition of it has the same credits, though not the same songs.
-    private static func match(_ title: String, by artist: String) async -> (album: OnlineAlbum, isSame: Bool)? {
-        guard !artist.isEmpty, let albums = await Streaming.shared.ask([OnlineAlbum].self, "publicArtistAlbums", ["name": artist]) else { return nil }
-        func plain(_ name: String) -> String { name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).trimmingCharacters(in: .whitespaces) }
+    private static func match(_ title: String, by artist: String, song: String?) async -> (album: OnlineAlbum, isSame: Bool)? {
+        guard !artist.isEmpty else { return nil }
+        let albums = await Streaming.shared.ask([OnlineAlbum].self, "publicArtistAlbums", ["name": artist]) ?? []
+        if let found = pick(title, albums) { return found }
+        // That list is a short one, without singles and some explicit albums. The songs of an album lead to it too.
+        var other: (album: OnlineAlbum, isSame: Bool)?
+        for name in [title] + [song].compactMap({ $0 }).filter({ $0 != title }) {
+            guard let found = pick(title, await AppleStore.albums(of: name, by: artist)) else { continue }
+            if found.isSame { return found }
+            other = other ?? found
+        }
+        return other
+    }
+
+    private static func pick(_ title: String, _ albums: [OnlineAlbum]) -> (album: OnlineAlbum, isSame: Bool)? {
+        func plain(_ name: String) -> String {
+            name.replacing("’", with: "'").replacing(#/\s+-\s+(Single|EP)$/#.ignoresCase(), with: "")
+                .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).trimmingCharacters(in: .whitespaces)
+        }
         func bare(_ name: String) -> String { plain(name.replacing(#/\s*[\(\[][^\)\]]*[\)\]]/#, with: "")) }
         func best(_ found: [OnlineAlbum]) -> OnlineAlbum? { found.max { ($0.isClean ? 0 : 1, $0.trackCount) < ($1.isClean ? 0 : 1, $1.trackCount) } }
         if let same = best(albums.filter { plain($0.title) == plain(title) }) { return (same, true) }
@@ -60,10 +76,10 @@ enum ServiceInfo {
         var same: OnlineAlbum?
     }
 
-    static func album(_ title: String, artist: String, url: String? = nil) async -> Album? {
+    static func album(_ title: String, artist: String, url: String? = nil, song: String? = nil) async -> Album? {
         guard may("Internet.AlbumInfo"), !title.isEmpty else { return nil }
         let isApple = url.flatMap(Service.init(path:)) == .appleMusic
-        let found = isApple ? nil : await match(title, by: artist)
+        let found = isApple ? nil : await match(title, by: artist, song: song)
         // With only its address, the page of another by its name is never read in its place.
         if let link = isApple ? url : found?.album.url, let page = await Streaming.shared.ask(Page.self, "albumPage", ["title": "", "artist": artist, "url": link, "folder": pages]) {
             return Album(notes: page.albumNotes, credits: Credits(page.albumCredits), same: found.flatMap { $0.isSame ? $0.album : nil })

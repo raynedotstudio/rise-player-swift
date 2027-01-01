@@ -10,6 +10,7 @@ final class SeekBar: NSView {
     private var follow: Set<AnyCancellable> = []
     private let tip = label("", 11, .medium, .white)
     private let bubble = FillView(.black.withAlphaComponent(0.75), corners: 6)
+    private let picture = SeekPreview()
     /// Told the time under the pointer while it is dragged.
     var preview: ((Int64) -> Void)?
 
@@ -110,6 +111,23 @@ final class SeekBar: NSView {
         bubble.frame = NSRect(x: min(max(x, 0), max(host.bounds.width - size.width, 0)), y: host.isFlipped ? above - 26 : above + 4, width: size.width, height: size.height)
         tip.setFrameOrigin(NSPoint(x: 7, y: 4))
         bubble.isHidden = false
+        picture.show(Double(ms), at: convert(NSPoint(x: hover!, y: 0), to: nil).x, over: bubble)
+    }
+
+    private func hideBubble() {
+        bubble.isHidden = true
+        picture.hide()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        hover = nil
+        hideBubble()
+    }
+
+    override func viewWillMove(toWindow window: NSWindow?) {
+        super.viewWillMove(toWindow: window)
+        hideBubble()
     }
 
     override func mouseEntered(with event: NSEvent) { point(event) }
@@ -117,7 +135,7 @@ final class SeekBar: NSView {
 
     override func mouseExited(with event: NSEvent) {
         hover = nil
-        bubble.isHidden = true
+        hideBubble()
     }
 
     override func mouseDown(with event: NSEvent) { mouseDragged(with: event) }
@@ -154,7 +172,8 @@ final class SeekBar: NSView {
         dragging = nil
         fraction = to
         Player.shared.seek(to: Int64(to * Double(Player.shared.duration)))
-        if hover == nil { bubble.isHidden = true }
+        // Let go of elsewhere, the pointer is no longer on it.
+        if !bounds.contains(convert(event.locationInWindow, from: nil)) { hover = nil; hideBubble() }
     }
 
     override func accessibilityPerformIncrement() -> Bool { Player.shared.skip(forward: true); return true }

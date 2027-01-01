@@ -244,16 +244,11 @@ final class Discs: NSObject {
 
     // MARK: Opening and ejecting
 
-    /// DVDs need a part that this libmpv was built without.
-    static var playsDvds: Bool { (Player.shared.ready()?.call("get", ["name": "protocol-list"]) as? String ?? "").contains("dvd") }
-
     /// Says why a disc can't be played, where mpv's own words would not help.
     static func why(_ path: String) -> String? {
         let isDisc = path.hasPrefix("dvd:") || path.hasPrefix("bd:")
         guard isDisc || path.lowercased().hasSuffix(".iso") else { return nil }
-        let isBluRay = path.hasPrefix("bd:")
-        if !isBluRay, !playsDvds { return "Rise Player can’t play DVDs on the Mac yet. Blu-ray discs without copy protection do play." }
-        return isBluRay ? "The disc may be copy-protected or damaged." : nil
+        return "The disc may be copy-protected or damaged."
     }
 
     func open() {
@@ -469,11 +464,8 @@ final class VideoDiscPage: PageViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let canPlay = disc.isBluRay || Discs.playsDvds
         let play = commandButton("Play", "play.fill", primary: true) { [disc] in Player.shared.play([disc.address]) }
-        play.isEnabled = canPlay
-        let words = canPlay ? (disc.isBluRay ? "Blu-ray disc" : "DVD") : Discs.why(disc.address) ?? ""
-        let empty = EmptyView("opticaldisc", disc.name, words)
+        let empty = EmptyView("opticaldisc", disc.name, disc.isBluRay ? "Blu-ray disc" : "DVD")
         let buttons = stack(.horizontal, 8, [play, commandButton("Show in Finder", "folder") { [disc] in NSWorkspace.shared.open(URL(fileURLWithPath: disc.folder)) },
                                              commandButton("Eject", "eject") { [disc] in Discs.shared.eject(disc.page) }])
         view = NSView()
@@ -497,9 +489,14 @@ final class DiscControls {
     private var known: (at: Date, inMenu: Bool) = (.distantPast, false)
 
     func start() {
-        follow = Player.shared.$now.map { $0.map { Core.source(of: $0.path).disc && !$0.path.hasPrefix("cdda") } ?? false }.removeDuplicates().sink { [weak self] isDisc in
+        follow = Player.shared.$now.map { $0.map { Self.isFilm($0.path) } ?? false }.removeDuplicates().sink { [weak self] isDisc in
             self?.listen(isDisc)
         }
+    }
+
+    /// A DVD or Blu-ray, also as the image of one.
+    private static func isFilm(_ path: String) -> Bool {
+        path.lowercased().hasSuffix(".iso") || Core.source(of: path).disc && !path.hasPrefix("cdda")
     }
 
     private func listen(_ isDisc: Bool) {
@@ -547,7 +544,7 @@ final class DiscControls {
     }
 
     var menu: [NSMenuItem] {
-        guard let now = Player.shared.now, Core.source(of: now.path).disc, let status, !status.titles.isEmpty || status.hasMenu else { return [] }
+        guard let now = Player.shared.now, Self.isFilm(now.path), let status, !status.titles.isEmpty || status.hasMenu else { return [] }
         var items: [NSMenuItem] = []
         if status.hasMenu {
             let item = ActionItem("Disc Menu", "list.bullet.rectangle", on: status.inMenu) { Player.shared.engine?.call("openDiscMenu") }

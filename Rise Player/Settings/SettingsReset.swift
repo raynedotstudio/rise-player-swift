@@ -24,7 +24,7 @@ enum SettingsReset {
 
     static func reset(_ keys: [String]) {
         for key in Set(keys) where !SettingsStore.isLyrics(key) { Settings.shared.remove(key) }
-        if keys.contains(where: SettingsStore.isLyrics) { LyricsFinder.reset() }
+        if keys.contains(where: SettingsStore.isLyrics) { Extensions.shared.ask("lyrics.settings.reset") }
     }
 
     static func reset(_ pane: SettingsPane) {
@@ -36,7 +36,7 @@ enum SettingsReset {
     static func resetAll() {
         let area = (try? Core.call("settings.area", ["group": NSNull(), "page": NSNull()])).flatMap(Core.object) as? JSON
         reset((area?["keys"] as? [String] ?? []) + SettingsPane.allCases.flatMap(keys))
-        LyricsFinder.reset()
+        Extensions.shared.ask("lyrics.settings.reset")
         Commands.run("sound.reset")
     }
 

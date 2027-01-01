@@ -1,16 +1,19 @@
 import AppKit
 
-/// Where a setting is kept: `lyrics:` names one of the lyrics file, and the rest are the core's own.
+/// Where a setting is kept: `lyrics:` names one of the lyrics extension, and the rest are the core's own.
 @MainActor
 enum SettingsStore {
     private static let lyrics = "lyrics:"
 
+    /// The extension's own, as they are and as they come. Empty without it.
+    private static func kept(_ which: String) -> JSON { (Extensions.shared.ask("lyrics.settings.get") as? JSON)?[which] as? JSON ?? [:] }
+
     static func value(_ key: String) -> Any? {
-        key.hasPrefix(lyrics) ? LyricsFinder.settings[String(key.dropFirst(lyrics.count))] : Settings.shared.value(key)
+        key.hasPrefix(lyrics) ? kept("values")[String(key.dropFirst(lyrics.count))] : Settings.shared.value(key)
     }
 
     static func set(_ key: String, _ value: Any) {
-        if key.hasPrefix(lyrics) { LyricsFinder.change([String(key.dropFirst(lyrics.count)): value]) } else { Settings.shared.set(key, value) }
+        if key.hasPrefix(lyrics) { Extensions.shared.ask("lyrics.settings.set", [String(key.dropFirst(lyrics.count)): value]) } else { Settings.shared.set(key, value) }
     }
 
     static func bool(_ key: String) -> Bool { value(key) as? Bool ?? false }
@@ -20,7 +23,7 @@ enum SettingsStore {
 
     /// Whether the listener has changed it.
     static func isChanged(_ key: String) -> Bool {
-        let usual = isLyrics(key) ? LyricsFinder.usual[String(key.dropFirst(lyrics.count))] : Settings.shared.usual(key)
+        let usual = isLyrics(key) ? kept("usual")[String(key.dropFirst(lyrics.count))] : Settings.shared.usual(key)
         let now = value(key)
         if now == nil || now is NSNull { return !(usual == nil || usual is NSNull) }
         return (now as? NSObject) != (usual as? NSObject)
@@ -31,7 +34,7 @@ enum SettingsStore {
         let changed = Set(keys).filter(isChanged)
         for key in changed where !isLyrics(key) { Settings.shared.remove(key) }
         let words = changed.filter(isLyrics).map { String($0.dropFirst(lyrics.count)) }
-        if !words.isEmpty { LyricsFinder.change(LyricsFinder.usual.filter { words.contains($0.key) }) }
+        if !words.isEmpty { Extensions.shared.ask("lyrics.settings.reset", ["keys": words]) }
     }
 }
 

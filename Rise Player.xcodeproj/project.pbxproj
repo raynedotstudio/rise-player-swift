@@ -93,6 +93,7 @@
 				A30000000000000000000003,
 				A30000000000000000000004,
 				A30000000000000000000006,
+				A30000000000000000000007,
 			);
 			buildRules = (
 			);
@@ -176,6 +177,21 @@
 			shellPath = /bin/bash;
 			shellScript = "\"$SRCROOT/scripts/build-mpv.sh\"\n";
 		};
+		A30000000000000000000007 /* Embed extensions */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed extensions";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"$SRCROOT/scripts/embed-extensions.sh\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -240,7 +256,12 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 				GENERATE_INFOPLIST_FILE = YES;
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/../rise-player-core/rise-ffi/include";
+				HEADER_SEARCH_PATHS = (
+					"$(RISE_CORE_DIR)/rise-ffi/include",
+					"$(RISE_CORE_DIR)/rise-extension/include",
+				);
+				RISE_CORE_DIR = "$(SRCROOT)/../rise-player-core";
+				RISE_EMBED_EXTENSIONS = NO;
 				INFOPLIST_FILE = "Rise Player/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Rise Player";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
@@ -264,7 +285,12 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 				GENERATE_INFOPLIST_FILE = YES;
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/../rise-player-core/rise-ffi/include";
+				HEADER_SEARCH_PATHS = (
+					"$(RISE_CORE_DIR)/rise-ffi/include",
+					"$(RISE_CORE_DIR)/rise-extension/include",
+				);
+				RISE_CORE_DIR = "$(SRCROOT)/../rise-player-core";
+				RISE_EMBED_EXTENSIONS = NO;
 				INFOPLIST_FILE = "Rise Player/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Rise Player";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
