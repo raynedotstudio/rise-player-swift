@@ -309,12 +309,12 @@ final class CustomiseSidebar: NSViewController, NSTableViewDataSource, NSTableVi
         guard items.indices.contains(row) else { return nil }
         let entry = items[row], here = group
         var made: [NSMenuItem] = entry.group == nil ? [] : [ActionItem("Open Group", "folder") { [weak self] in self?.open(entry.id) }, .separator()]
-        made += [ActionItem("Move Up", "arrow.up") { [weak self] in self?.nudge(row, -1) }.enabled(row > 0), ActionItem("Move Down", "arrow.down") { [weak self] in self?.nudge(row, 1) }.enabled(row < items.count - 1)]
+        made += [ActionItem("Move Up", Icon.up) { [weak self] in self?.nudge(row, -1) }.enabled(row > 0), ActionItem("Move Down", Icon.down) { [weak self] in self?.nudge(row, 1) }.enabled(row < items.count - 1)]
         // Only where the core lets it be: no group goes in itself.
         let others = ids.filter { $0 != here && SidebarLayout.place(layout, entry.id, in: $0, before: nil) != nil }
         if !others.isEmpty { made.append(.separator()) }
         made += others.map { other in ActionItem("Move to \(title(other))") { [weak self] in self?.move(entry.id, to: other, before: nil) } }
-        return NSMenu(made)
+        return .brief(made)
     }
 
     // MARK: The list

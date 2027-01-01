@@ -191,6 +191,7 @@ final class ExplorePage: ShelvesPage {
         refresh.isHidden = isOut
         services.isHidden = source.signedIn.count < 2
         services.title = " " + (source.shown.count > 1 ? "Everything Together" : source.shown.first?.name ?? "Services")
+        services.image = ServiceLogo.image(source.shown, 14) ?? symbol("square.stack.3d.up", 12, .medium)
         place.isHidden = isOut || tab?.id != "concerts"
         place.title = " " + ConcertPlace.name
         signIn.isHidden = true
@@ -209,7 +210,7 @@ final class ExplorePage: ShelvesPage {
 
     private func signedOut() -> NSView {
         guard Streaming.isOn else { return EmptyView("wifi.slash", "Streaming is turned off", "Turn it on in Settings to see new releases, radio and picks made for you.") }
-        return EmptyView("safari", "Sign in to explore", "Connect Apple Music or Spotify to see new releases, radio and picks made for you.",
+        return EmptyView(ServiceLogo.image(Service.allCases, 52) ?? symbol("safari", 52, .light), "Sign in to explore", "Connect Apple Music or Spotify to see new releases, radio and picks made for you.",
                          button: commandButton("Sign In…", "person.crop.circle", primary: true) { StreamingAccounts.show() })
     }
 
@@ -224,7 +225,7 @@ final class ExplorePage: ShelvesPage {
     private func chooseService() {
         let source = source
         var items = [ActionItem("Everything Together", "square.stack.3d.up", on: source.shown.count > 1) { source.show(nil) }]
-        items += source.signedIn.map { service in ActionItem(service.name, service.symbol, on: source.shown == [service]) { source.show(service) } }
+        items += source.signedIn.map { service in ActionItem(service.name, on: source.shown == [service]) { source.show(service) }.logo(service.rawValue) }
         NSMenu(items).drop(from: services)
     }
 

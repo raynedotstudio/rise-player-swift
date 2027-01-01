@@ -33,6 +33,7 @@ final class CoverStage: NSView {
     init() {
         words = stack(.vertical, 6, [heading, artist, album])
         super.init(frame: .zero)
+        cover.pictureSize = .large
         lift.wantsLayer = true
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 30
@@ -92,7 +93,7 @@ final class CoverStage: NSView {
         artist.isHidden = now.artist.isEmpty || !settings.bool("Look.PlayingArtist")
         Self.set(album, now.album, 14, .secondaryLabelColor)
         album.isHidden = now.album.isEmpty || !settings.bool("Look.PlayingAlbum")
-        cover.show(now.path, large: true)
+        cover.show(now.path)
         moving.show(now)
     }
 

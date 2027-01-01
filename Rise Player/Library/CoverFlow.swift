@@ -20,50 +20,48 @@ final class CoverFlow: NSView, NSDraggingSource {
         let root = CALayer()
         let picture = CALayer()
         let mark = CALayer()
-        /// Under the mirror, as those of the covers behind would show through it.
-        let ground = CALayer()
-        let clip = CALayer()
+        /// The same once more, for the scene in the mirror.
+        let other = CALayer()
         let mirror = CALayer()
-        let fade = CAGradientLayer()
         var index = -1
         var key = ""
         var task: Task<Void, Never>?
 
         init() {
-            root.anchorPoint = CGPoint(x: 0.5, y: 0)
-            picture.masksToBounds = true
-            picture.contentsGravity = .resizeAspectFill
-            picture.minificationFilter = .trilinear
+            for (root, picture) in [(root, picture), (other, mirror)] {
+                root.anchorPoint = CGPoint(x: 0.5, y: 0)
+                picture.masksToBounds = true
+                picture.contentsGravity = .resizeAspectFill
+                picture.minificationFilter = .trilinear
+                root.addSublayer(picture)
+            }
             mark.contentsGravity = .resizeAspect
-            clip.masksToBounds = true
-            mirror.contentsGravity = .resizeAspectFill
-            mirror.masksToBounds = true
-            mirror.transform = CATransform3DMakeScale(1, -1, 1)
-            fade.colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.withAlphaComponent(0.1).cgColor, NSColor.black.withAlphaComponent(0.32).cgColor]
-            fade.locations = [0, 0.5, 1]
-            clip.mask = fade
-            clip.addSublayer(mirror)
             picture.addSublayer(mark)
-            root.addSublayer(ground)
-            root.addSublayer(clip)
-            root.addSublayer(picture)
         }
 
         func fit(_ size: CGSize, corners: CGFloat) {
-            root.bounds = CGRect(origin: .zero, size: size)
-            picture.frame = root.bounds
-            picture.cornerRadius = corners
-            picture.cornerCurve = .continuous
+            for (root, picture) in [(root, picture), (other, mirror)] {
+                root.bounds = CGRect(origin: .zero, size: size)
+                picture.frame = root.bounds
+                picture.cornerRadius = corners
+                picture.cornerCurve = .continuous
+            }
             let side = min(size.width, size.height) * 0.36
             mark.frame = CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2, width: side, height: side)
-            let low = (size.height * CoverFlow.mirrorShare).rounded()
-            clip.frame = CGRect(x: 0, y: -low - 1, width: size.width, height: low)
-            ground.frame = clip.frame
-            fade.frame = clip.bounds
-            mirror.bounds = CGRect(origin: .zero, size: size)
-            mirror.position = CGPoint(x: size.width / 2, y: low - size.height / 2)
-            mirror.cornerRadius = corners
         }
+    }
+
+    /// The covers, and under the floor the same covers upside down. They hide each other there as they do above it, and only all of them together
+    /// fade away, so that what is behind them is never covered by anything but a cover.
+    private let scene = CALayer(), mirrored = CALayer(), pool = CALayer(), fade = CAGradientLayer()
+
+    private func layMirror() {
+        let low = (cover.height * Self.mirrorShare).rounded()
+        scene.frame = bounds
+        pool.frame = CGRect(x: 0, y: floor - low - 1, width: bounds.width, height: low)
+        fade.frame = pool.bounds
+        mirrored.bounds = CGRect(x: 0, y: floor, width: bounds.width, height: bounds.height)
+        mirrored.position = CGPoint(x: 0, y: low)
     }
 
     private(set) var items: [GridItem] = []
@@ -100,6 +98,15 @@ final class CoverFlow: NSView, NSDraggingSource {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
+        fade.colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.withAlphaComponent(0.1).cgColor, NSColor.black.withAlphaComponent(0.32).cgColor]
+        fade.locations = [0, 0.5, 1]
+        pool.mask = fade
+        pool.masksToBounds = true
+        mirrored.anchorPoint = .zero
+        mirrored.transform = CATransform3DMakeScale(1, -1, 1)
+        pool.addSublayer(mirrored)
+        layer?.addSublayer(pool)
+        layer?.addSublayer(scene)
         // The cover that faces the listener is the one the keys are about.
         focusRingType = .none
         glass.cornerRadius = 20
@@ -135,10 +142,70 @@ final class CoverFlow: NSView, NSDraggingSource {
         wanted = at
         speed = 0
         current = -1
+        if arrival != nil { land() } else { layoutCovers() }
+    }
+
+    private static func key(_ item: GridItem) -> String { item.key }
+
+    /// Begins with another one in the middle than the first.
+    func begin(at index: Int) {
+        guard items.indices.contains(index) else { return }
+        at = Double(index)
+        wanted = at
+        speed = 0
+        draw()
+    }
+
+    // MARK: To and from the other ways to show a page
+
+    /// Where covers come from when the page was shown another way, in the view's coordinates, each with how much later it sets out.
+    private var arrival: (from: [Int: (stand: Stand, delay: Double)], began: Double)?
+
+    private func stand(_ index: Int) -> Stand {
+        let place = place(Double(index) - at)
+        var made = Stand(NSRect(x: place.middle - cover.width / 2, y: floor, width: cover.width, height: cover.height), corners: corners)
+        (made.turn, made.depth, made.eye) = (place.angle, place.depth, cover.width * Self.eyeDistance)
+        guard let arrival, let from = arrival.from[index] else { return made }
+        return from.stand.towards(made, Flight.way(CACurrentMediaTime() - arrival.began - from.delay))
+    }
+
+    /// Those that can be seen, in the window's coordinates, the one in the middle last.
+    func seen() -> [CoverFlights.Seen] {
+        guard window != nil, !items.isEmpty else { return [] }
+        return shown.filter { $0.value.root.opacity > 0.2 }.sorted { abs($0.key - current) > abs($1.key - current) }.map { index, slot in
+            let stand = stand(index)
+            return .init(key: items[index].key, stand: stand.moved(convert(stand.foot, to: nil)), image: Artwork.shared.ready(items[index]))
+        }
+    }
+
+    /// They fly here from where they were seen.
+    func arrive(from old: [CoverFlights.Seen]) {
+        guard Motion.isOn, window != nil, cover.width > 0 else { return }
+        let known = Dictionary(old.map { ($0.key, $0.stand) }) { first, _ in first }
+        var from: [Int: (stand: Stand, delay: Double)] = [:]
+        for index in shown.keys { if let stand = known[items[index].key] { from[index] = (stand.moved(convert(stand.foot, from: nil)), Flight.delay(abs(index - current) * 2)) } }
+        arrival = (from, CACurrentMediaTime())
+        // They come from outside of it too.
+        layer?.masksToBounds = false
+        draw()
+        run()
+    }
+
+    private func land() {
+        arrival = nil
+        layer?.masksToBounds = true
         layoutCovers()
     }
 
-    private static func key(_ item: GridItem) -> String { item.title + "\n" + (item.files.first ?? item.art ?? item.subtitle) }
+    /// Only the mirror is left to fade away, as the covers are on their way elsewhere.
+    func leave() {
+        stop()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scene.isHidden = true
+        glass.isHidden = true
+        CATransaction.commit()
+    }
 
     override func layout() {
         super.layout()
@@ -156,6 +223,7 @@ final class CoverFlow: NSView, NSDraggingSource {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for slot in Array(shown.values) + spare { slot.fit(cover, corners: corners) }
+        layMirror()
         CATransaction.commit()
         let inset: CGFloat = isRound ? (cover.width * 0.146).rounded() : 12
         glass.frame = NSRect(x: middleFrame.maxX - 40 - inset, y: floor + inset, width: 40, height: 40)
@@ -178,6 +246,10 @@ final class CoverFlow: NSView, NSDraggingSource {
             speed = 0
             return draw()
         }
+        run()
+    }
+
+    private func run() {
         guard link == nil else { return }
         last = CACurrentMediaTime()
         link = displayLink(target: self, selector: #selector(step))
@@ -212,15 +284,16 @@ final class CoverFlow: NSView, NSDraggingSource {
         if abs(at - wanted) < 0.001, abs(speed) < 0.02 {
             at = wanted
             speed = 0
-            if !isDragging { stop() }
+            if !isDragging, arrival == nil { stop() }
         }
-        draw()
+        if let arrival, now - arrival.began > Flight.seconds + 0.1 { land() } else { draw() }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
             stop()
+            arrival = nil
             rest?.invalidate()
             at = wanted.rounded()
             wanted = at
@@ -244,17 +317,24 @@ final class CoverFlow: NSView, NSDraggingSource {
         CATransaction.setDisableActions(true)
         for index in wantedRange {
             let slot = shown[index] ?? take(index)
-            let place = place(Double(index) - at)
-            var perspective = CATransform3DIdentity
-            perspective.m34 = -1 / (cover.width * Self.eyeDistance)
             // The outer edge of a cover is the one nearer to the listener.
-            let turn = CATransform3DRotate(CATransform3DTranslate(perspective, 0, 0, place.depth), -place.angle, 0, 1, 0)
-            slot.root.position = CGPoint(x: place.middle, y: floor)
-            slot.root.transform = turn
-            slot.root.zPosition = -CGFloat(abs(index - nearest))
+            let stand = stand(index), turn = stand.transform(cover), middle = place(Double(index) - at).middle
             // The outermost come and go here, rather than all at once.
-            let edge = min(place.middle, bounds.width - place.middle) / (cover.width * Self.nextGap * 2)
-            slot.root.opacity = Float(min(max(edge + 0.5, 0), 1))
+            let edge = min(middle, bounds.width - middle) / (cover.width * Self.nextGap * 2)
+            var sight = Double(min(max(edge + 0.5, 0), 1)), mirrored = sight
+            if let arrival {
+                let since = CACurrentMediaTime() - arrival.began
+                // What was not seen before has nowhere to come from, and nothing is mirrored before it stands.
+                if arrival.from[index] == nil { sight *= Motion.part(since, 0.08, 0.34) } else { sight = max(sight, 1 - Motion.part(since, 0.2, 0.5)) }
+                mirrored *= Motion.part(since, 0.2, 0.55)
+                slot.picture.cornerRadius = stand.corners * cover.height / stand.size.height
+            }
+            for (root, sight) in [(slot.root, sight), (slot.other, mirrored)] {
+                root.position = stand.foot
+                root.transform = turn
+                root.zPosition = -CGFloat(abs(index - nearest))
+                root.opacity = Float(sight)
+            }
         }
         CATransaction.commit()
         glass.layer?.zPosition = 10
@@ -270,11 +350,13 @@ final class CoverFlow: NSView, NSDraggingSource {
         let slot = spare.popLast() ?? {
             let made = Slot()
             made.fit(cover, corners: corners)
-            layer?.addSublayer(made.root)
+            scene.addSublayer(made.root)
+            mirrored.addSublayer(made.other)
             return made
         }()
         slot.index = index
         slot.root.isHidden = false
+        slot.other.isHidden = false
         shown[index] = slot
         load(slot, items[index])
         return slot
@@ -288,6 +370,7 @@ final class CoverFlow: NSView, NSDraggingSource {
         slot.picture.contents = nil
         slot.mirror.contents = nil
         slot.root.isHidden = true
+        slot.other.isHidden = true
         spare.append(slot)
     }
 
@@ -297,7 +380,6 @@ final class CoverFlow: NSView, NSDraggingSource {
             let plain = NSColor.windowBackgroundColor.blended(withFraction: 0.12, of: .labelColor) ?? .gray
             slot.picture.backgroundColor = plain.cgColor
             slot.mirror.backgroundColor = plain.cgColor
-            slot.ground.backgroundColor = NSColor.windowBackgroundColor.cgColor
         }
         let index = slot.index
         if let ready = Artwork.shared.ready(item) { return put(ready, on: slot) }
@@ -316,8 +398,8 @@ final class CoverFlow: NSView, NSDraggingSource {
     private func put(_ picture: NSImage?, on slot: Slot) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        slot.picture.contents = picture
-        slot.mirror.contents = picture
+        slot.picture.contents = picture?.drawn
+        slot.mirror.contents = picture?.drawn
         slot.mark.isHidden = picture != nil
         CATransaction.commit()
     }
@@ -495,6 +577,7 @@ final class FlowView: NSView {
         bar.target = self
         bar.action = #selector(slid)
         bar.setAccessibilityLabel("Place in Cover Flow")
+        bar.toolTip = "Move through the covers"
         for words in [group, title, subtitle, detail] { words.alignment = .center }
         for view in [covers, group, title, subtitle, detail, bar, line] as [NSView] { addSubview(view) }
         covers.middleChanged = { [weak self] in self?.middleChanged() }
@@ -516,26 +599,35 @@ final class FlowView: NSView {
         return true
     }
 
-    /// What it looks like now, for that to fade away.
-    func still() -> NSView? {
-        guard Motion.isOn, window != nil, bounds.width > 0, let picture = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
-        cacheDisplay(in: bounds, to: picture)
-        let image = NSImage(size: bounds.size)
-        image.addRepresentation(picture)
-        let made = NSImageView(image: image)
-        made.frame = frame
-        return made
+    /// Its covers come from where they were seen on the page before, and the words once those are on their way.
+    func arrive(from old: [CoverFlights.Seen]) {
+        layoutSubtreeIfNeeded()
+        covers.arrive(from: old)
+        for words in [group, title, subtitle, detail, bar, line] { CoverFlights.appear(words) }
     }
+
+    private var isLeaving = false
+    override func hitTest(_ point: NSPoint) -> NSView? { isLeaving ? nil : super.hitTest(point) }
 
     func takeFocus() {
         guard let window, !(window.firstResponder is NSText) else { return }
         window.makeFirstResponder(covers)
     }
 
-    func leave() {
+    /// All but its covers fades when those fly on.
+    func leave(fading: Bool = false) {
         stay?.invalidate()
-        dropPage()
-        removeFromSuperview()
+        guard fading, Motion.isOn, window != nil else {
+            dropPage()
+            return removeFromSuperview()
+        }
+        isLeaving = true
+        below?.glazeChanged = {}
+        covers.leave()
+        Motion.run(0.18, { animator().alphaValue = 0 }, then: { [self] in
+            dropPage()
+            removeFromSuperview()
+        })
     }
 
     func show(_ sections: [GridSection], _ arrangement: Arrangement) {
@@ -598,24 +690,31 @@ final class FlowView: NSView {
     private func showPage() {
         guard wantsPage, hasRoom, let page = covers.item?.page, let owner else { return dropPage() }
         guard page != belowIs else { return pass(false) }
-        // The last one stays under the next until that is drawn.
-        let old = below
+        // The last one is away by now, as in `pass`.
+        dropPage()
         let made = ContentViewController.make(page)
+        made.isBelow = true
         below = made
         belowIs = page
         isPassing = false
         owner.addChild(made)
         made.view.translatesAutoresizingMaskIntoConstraints = true
         made.view.frame = pageFrame
+        made.view.additionalSafeAreaInsets = pageSides
         addSubview(made.view)
         made.bottomInset = bottomInset
+        // All of the window goes with the one that is in the middle.
+        made.glazeChanged = { [weak made, weak owner] in owner?.glaze = made?.glaze }
         made.view.layoutSubtreeIfNeeded()
         made.reload()
-        old?.removeFromParent()
-        guard Motion.isOn else { return old?.view.removeFromSuperview() ?? () }
-        Motion.slideIn(made.view, by: CGVector(dx: 0, dy: 10), seconds: 0.2)
-        guard let old else { return }
-        Motion.run(Self.fades, { old.view.animator().alphaValue = 0 }, then: { old.view.removeFromSuperview() })
+        guard Motion.isOn, window != nil else { return }
+        // It is laid out and has its words before any of it is seen.
+        made.view.alphaValue = 0
+        made.view.displayIfNeeded()
+        DispatchQueue.main.async { [weak made] in
+            guard let view = made?.view, view.superview != nil else { return }
+            Motion.run(0.22, { view.animator().alphaValue = 1 })
+        }
     }
 
     private func dropPage() {
@@ -627,18 +726,23 @@ final class FlowView: NSView {
     }
 
     private var pageFrame = NSRect.zero
+    /// How much of it is under the sidebars.
+    private var pageSides = NSEdgeInsets()
 
     override func layout() {
         super.layout()
         let room = bounds.height - bottomInset
         let split = wantsPage && hasRoom
         let top = split ? min(room * share, room - 190).rounded() : room
-        pageFrame = NSRect(x: 0, y: top + 1, width: bounds.width, height: max(bounds.height - top - 1, 0))
+        // The covers and the page go on under the sidebars beside them.
+        let whole = superview.map { convert($0.bounds, from: $0) } ?? bounds, left = max(-whole.minX, 0), right = max(whole.maxX - bounds.maxX, 0)
+        pageSides = NSEdgeInsets(top: 0, left: left, bottom: 0, right: right)
+        pageFrame = NSRect(x: -left, y: top + 1, width: bounds.width + left + right, height: max(bounds.height - top - 1, 0))
         if !split { dropPage() } else if below == nil, !covers.isMoving, !covers.items.isEmpty { DispatchQueue.main.async { [weak self] in if self?.below == nil { self?.showPage() } } }
         let words: CGFloat = 92
         let above: CGFloat = group.isHidden ? 0 : 24
         group.frame = NSRect(x: 24, y: 2, width: bounds.width - 48, height: 20)
-        covers.frame = NSRect(x: 0, y: above, width: bounds.width, height: max(top - words - above, 80))
+        covers.frame = NSRect(x: -max(left, right), y: above, width: bounds.width + 2 * max(left, right), height: max(top - words - above, 80))
         var y = covers.frame.minY + covers.frame.height - covers.bottom + 10
         y = min(y, top - words + 4)
         for line in [title, subtitle, detail] where !line.isHidden {
@@ -648,7 +752,10 @@ final class FlowView: NSView {
         let width = min(bounds.width - 48, 420)
         bar.frame = NSRect(x: (bounds.width - width) / 2, y: min(y + 4, top - 22), width: width, height: 18)
         line.isHidden = !split
-        line.frame = NSRect(x: 0, y: top, width: bounds.width, height: 1)
-        if let page = below?.view, page.frame != pageFrame { page.frame = pageFrame }
+        line.frame = NSRect(x: -left, y: top, width: bounds.width + left + right, height: 1)
+        if let page = below?.view, page.frame != pageFrame {
+            page.additionalSafeAreaInsets = pageSides
+            page.frame = pageFrame
+        }
     }
 }

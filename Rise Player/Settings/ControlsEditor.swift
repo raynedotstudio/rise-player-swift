@@ -201,10 +201,10 @@ final class ControlsEditor: NSViewController, NSTableViewDataSource, NSTableView
         guard controls.indices.contains(row) else { return nil }
         let control = controls[row], here = section
         let step = section == .overflow ? [] : [
-            ActionItem("Move Up", "arrow.up") { [weak self] in self?.move(control, to: here, at: row - 1) }.enabled(row > 0),
-            ActionItem("Move Down", "arrow.down") { [weak self] in self?.move(control, to: here, at: row + 1) }.enabled(row < controls.count - 1), .separator(),
+            ActionItem("Move Up", Icon.up) { [weak self] in self?.move(control, to: here, at: row - 1) }.enabled(row > 0),
+            ActionItem("Move Down", Icon.down) { [weak self] in self?.move(control, to: here, at: row + 1) }.enabled(row < controls.count - 1), .separator(),
         ]
-        return NSMenu(step + Section.allCases.filter { $0 != here }.map { other in
+        return .brief(step + Section.allCases.filter { $0 != here }.map { other in
             ActionItem("Move to \(other.title)") { [weak self] in self?.move(control, to: other, at: .max >> 1) }
         })
     }

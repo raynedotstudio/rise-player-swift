@@ -27,8 +27,8 @@ final class CastMenu: NSObject, NSMenuDelegate {
     private func fill() {
         menu.removeAllItems()
         let casting = Casting.shared, player = Player.shared
-        menu.addItem(ActionItem("This Mac", "laptopcomputer", on: player.castsTo == nil) { casting.stop() })
-        casting.devices.forEach { device in menu.addItem(ActionItem(device.name, "tv", on: casting.active == device.id) { casting.cast(to: device) }) }
+        menu.addItem(ActionItem("This Mac", on: player.castsTo == nil) { casting.stop() })
+        casting.devices.forEach { device in menu.addItem(ActionItem(device.name, on: casting.active == device.id) { casting.cast(to: device) }) }
         let words = casting.isUnavailable ? "Device discovery unavailable" : casting.isLooking ? "Looking for Devices…" : casting.devices.isEmpty ? "No Devices Found Nearby" : ""
         if !words.isEmpty {
             menu.addItem(.separator())

@@ -404,6 +404,7 @@ final class CDPage: SongListPage {
     private var hero: HeroView!
     private var follow: Set<AnyCancellable> = []
     override var topInset: CGFloat { 0 }
+    override var findsIn: String? { "CD" }
 
     init(_ device: String) {
         self.device = device
@@ -442,15 +443,14 @@ final class CDPage: SongListPage {
 
     /// What is on a disc is neither in the library nor in the Finder.
     private func menu() -> NSMenu? {
-        let row = table.clickedRow - 1
-        guard songs.indices.contains(row), let disc else { return nil }
+        guard let row = index(table.clickedRow), let disc else { return nil }
         let chosen = selected.contains(row) ? selected : [row]
         let paths = chosen.compactMap { songs[$0].paths.first }
-        return NSMenu([
-            ActionItem("Play", "play") { [weak self] in chosen.count == 1 ? self?.play(from: row) : Player.shared.play(paths) },
-            ActionItem("Play Next", "text.line.first.and.arrowtriangle.forward") { Player.shared.enqueue(paths, next: true) },
-            ActionItem("Add to Queue", "text.badge.plus") { Player.shared.enqueue(paths, next: false) }, .separator(),
-            ActionItem("Copy to Mac…", "square.and.arrow.down") { Discs.shared.copy(disc, chosen.map { disc.tracks[$0].number }) },
+        return .brief([
+            ActionItem("Play", Icon.play) { [weak self] in chosen.count == 1 ? self?.play(from: row) : Player.shared.play(paths) },
+            ActionItem("Play Next", Icon.playNext) { Player.shared.enqueue(paths, next: true) },
+            submenu("Add To", Icon.addTo, Actions.addToMenu(paths)), .separator(),
+            ActionItem("Copy to Mac…", Icon.toMac) { Discs.shared.copy(disc, chosen.map { disc.tracks[$0].number }) },
         ])
     }
 

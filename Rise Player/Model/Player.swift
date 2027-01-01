@@ -220,12 +220,12 @@ final class Player {
         if isUnnamed { online.findName(path) }
     }
 
-    /// It is called after its service, for want of its own name.
-    var isUnnamed: Bool { now.map { $0.artist.isEmpty && Service.allCases.map(\.name).contains($0.title) && Service(path: $0.path) != nil } ?? false }
+    /// It is called after its service, for want of its own name. Its artist may be known by then.
+    var isUnnamed: Bool { now.map { RecentNames.isUnnamed($0.title, $0.path) } ?? false }
 
     private func showPicture(of path: String) {
         Task {
-            let picture = await Artwork.shared.picture(for: path, large: true)
+            let picture = await Artwork.shared.picture(for: path, .large)
             var colour = await Artwork.shared.accent(of: path)
             if colour == nil, let picture { colour = await Self.colour(of: picture) }
             guard now?.path == path else { return }
@@ -244,7 +244,6 @@ final class Player {
     private func began(_ opened: Opened, _ path: String) {
         guard var item = now else { return }
         item.isVideo = opened.isVideo
-        // Before the artist is filled in, as that is what tells.
         if isUnnamed, !opened.title.isEmpty { item.title = opened.title }
         if item.artist.isEmpty { item.artist = opened.metadata.artist }
         if item.album.isEmpty { item.album = opened.metadata.album }
@@ -352,6 +351,10 @@ final class Player {
         (item.title, item.artist, item.album) = (title, artist, album)
         Artwork.shared.forget(path)
         if item != now { now = item }
+        // What it was recorded as may not have been its name. A station keeps its own.
+        if !RecentNames.isUnnamed(title, path), Settings.shared.recent().contains(where: { $0.path == path && RecentNames.isUnnamed($0.title, path) }) {
+            Settings.shared.rename([path: (title, artist, album)])
+        }
         showPicture(of: path)
         updateNowPlayingInfo()
     }

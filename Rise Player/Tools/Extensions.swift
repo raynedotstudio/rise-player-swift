@@ -157,7 +157,7 @@ final class Extensions {
         guard let one = ((try? ask("extensions.read", ["path": path])) as? JSON).map(read) else { return tell("This isn’t an extension", "Choose an extension for Rise Player, which ends in .rmpx.") }
         guard one.runtime == "native" else { return tell("“\(one.name)” needs Windows", "Extensions that were made for the Windows app can’t run on a Mac.") }
         let alert = NSAlert()
-        alert.messageText = "Install “\(one.name)” \(one.version)?"
+        alert.messageText = "Install “\(one.name)” \(shownVersion(one.version))?"
         alert.informativeText = "An extension can do anything that Rise Player can, such as read and change your files. Only install it if you trust who made it."
         alert.addButton(withTitle: "Install")
         alert.addButton(withTitle: "Cancel")
@@ -212,7 +212,7 @@ final class ExtensionsView: ToolList {
 
     override var rows: [Row] {
         Extensions.shared.installed.map { one in
-            let state = one.runtime != "native" ? "Needs Windows" : one.isRunning ? "Version \(one.version)" : "Version \(one.version), not running"
+            let state = one.runtime != "native" ? "Needs Windows" : one.isRunning ? "Version \(shownVersion(one.version))" : "Version \(shownVersion(one.version)), not running"
             return Row(picture: one.icon.flatMap(NSImage.init(contentsOfFile:)) ?? symbol("puzzlepiece.extension", 16), title: one.name, detail: state) { Extensions.shared.remove(one) }
         }
     }

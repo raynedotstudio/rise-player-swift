@@ -8,6 +8,8 @@ final class VisualiserView: NSView {
     private var link: CADisplayLink?
     private let work = DispatchQueue(label: "studio.rayne.rise.visualiser", qos: .userInteractive)
     private var frames: UInt64 = 0
+    /// Only used by `work`.
+    private let pictures = Frames()
     private var isReading = false
     private var isOpening = false
     private var follow: Set<AnyCancellable> = []
@@ -77,7 +79,10 @@ final class VisualiserView: NSView {
         guard let visual else { return }
         self.visual = nil
         layer?.contents = nil
-        work.async { rise_visual_close(visual) }
+        work.async { [pictures] in
+            rise_visual_close(visual)
+            pictures.clear()
+        }
     }
 
     /// The core gives up for good once one could not be drawn, and passes over what is chosen next.
@@ -99,6 +104,8 @@ final class VisualiserView: NSView {
                 return restart()
             }
         }
+        // One that draws to the music needs a lot of memory, which a picture or a video has no use for.
+        if isMedia { return close() }
         guard let visual else { return open() }
         let player = Player.shared
         let now: JSON = ["song": player.now?.path ?? "", "isPlaying": player.isPlaying, "isShown": !isMedia && !isHiddenOrHasHiddenAncestor]
@@ -132,16 +139,16 @@ final class VisualiserView: NSView {
         alive = CACurrentMediaTime()
         frames = count
         isReading = true
-        work.async { [weak self] in
+        work.async { [weak self, pictures] in
             var width: UInt32 = 0, height: UInt32 = 0
             _ = rise_visual_read(visual, nil, 0, &width, &height)
-            var pixels = Data(count: Int(width * height) * 4)
-            let status = pixels.withUnsafeMutableBytes { rise_visual_read(visual, $0.bindMemory(to: UInt32.self).baseAddress, $0.count / 4, &width, &height) }
-            let image = status == 0 ? Bitmap.image(pixels, Int(width), Int(height)) : nil
+            let wide = width, high = height
+            // One that changed its size in between is left out.
+            let image = pictures.next(Int(wide), Int(high)) { rise_visual_read(visual, $0, $1, &width, &height) == 0 && width == wide && height == high }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self?.isReading = false
-                    if let image { self?.layer?.contents = image }
+                    if let self, let image, self.visual == visual { self.layer?.contents = image }
                 }
             }
         }

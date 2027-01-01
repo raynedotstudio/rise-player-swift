@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         Theme.apply()
         Parts.start()
+        Spare.start()
         NSApp.mainMenu = MainMenu.make()
         makeWindow()
     }
@@ -20,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate()
 
         Welcome.showIfNew()
+        // Up for a while, so the core it runs on is one it starts with.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CoreFiles.started() }
     }
 
     private func makeWindow() {

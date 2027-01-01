@@ -37,7 +37,11 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
     private var follow: Set<AnyCancellable> = []
     private static let dragged = NSPasteboard.PasteboardType("studio.rayne.rise.queue")
 
-    init(close: @escaping () -> Void) {
+    /// Under the small player there is less room, and the song that plays is right above.
+    private let isCompact: Bool
+
+    init(isCompact: Bool = false, close: @escaping () -> Void) {
+        self.isCompact = isCompact
         self.close = close
         super.init(nibName: nil, bundle: nil)
     }
@@ -50,6 +54,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         heading.setContentCompressionResistancePriority(.required, for: .horizontal)
         shuffle = IconButton("shuffle", "Shuffle", side: 28, points: 12) { Player.shared.toggleShuffle() }
         repeats = IconButton("repeat", "Repeat", side: 28, points: 12) { Player.shared.cycleRepeat() }
+        (shuffle.command, repeats.command) = ("shuffle", "repeat")
         find = IconButton("magnifyingglass", "Search the queue", side: 28, points: 12) { [weak self] in self?.toggleSearch() }
         stopAfter = IconButton("stop.circle", "Stop after this song", side: 28, points: 13) { Player.shared.toggleStopAfter() }
         more = IconButton("ellipsis", "More", side: 28, points: 13) { [weak self] in self?.showMore() }
@@ -76,6 +81,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         let names = stack(.vertical, 1, [caption, nowTitle, nowArtist])
         card.add(nowCover, names, stopAfter)
         nowCover.size(48, 48)
+        nowCover.pictureSize = .row
         activate(nowCover.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10), nowCover.centerYAnchor.constraint(equalTo: card.centerYAnchor),
                  names.leadingAnchor.constraint(equalTo: nowCover.trailingAnchor, constant: 10), names.centerYAnchor.constraint(equalTo: card.centerYAnchor),
                  names.trailingAnchor.constraint(lessThanOrEqualTo: stopAfter.leadingAnchor, constant: -8), stopAfter.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
@@ -106,17 +112,20 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         nothing.lineBreakMode = .byWordWrapping
         nothing.alignment = .center
 
-        let buttons = stack(.horizontal, 2, [shuffle, repeats, find, more, pin, hide])
+        let buttons = stack(.horizontal, 2, isCompact ? [more] : [shuffle, repeats, find, more, pin, hide])
         view.add(heading, count, buttons, card, tabs, search, scroll, nothing, foot)
         makeFoot()
         let under = scroll.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 8)
         searching = [under, scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8)]
+        // Without its heading and the song that plays it starts with the tabs, and the one button is beside them.
+        if isCompact { [heading, count, card].forEach { $0.isHidden = true } }
         activate(heading.topAnchor.constraint(equalTo: view.topAnchor, constant: 4), heading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
-                 buttons.centerYAnchor.constraint(equalTo: heading.centerYAnchor), buttons.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+                 buttons.centerYAnchor.constraint(equalTo: isCompact ? tabs.centerYAnchor : heading.centerYAnchor), buttons.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
                  count.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 1), count.leadingAnchor.constraint(equalTo: heading.leadingAnchor), count.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
                  card.topAnchor.constraint(equalTo: count.bottomAnchor, constant: 10), card.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
                  card.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-                 tabs.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 12), tabs.leadingAnchor.constraint(equalTo: card.leadingAnchor), tabs.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+                 isCompact ? tabs.topAnchor.constraint(equalTo: view.topAnchor, constant: 2) : tabs.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 12),
+                 tabs.leadingAnchor.constraint(equalTo: card.leadingAnchor), tabs.trailingAnchor.constraint(equalTo: isCompact ? buttons.leadingAnchor : card.trailingAnchor, constant: isCompact ? -6 : 0),
                  search.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 8), search.leadingAnchor.constraint(equalTo: card.leadingAnchor), search.trailingAnchor.constraint(equalTo: card.trailingAnchor),
                  under, scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor), scroll.bottomAnchor.constraint(equalTo: foot.topAnchor),
                  foot.leadingAnchor.constraint(equalTo: view.leadingAnchor), foot.trailingAnchor.constraint(equalTo: view.trailingAnchor), foot.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -127,11 +136,13 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
             if ["Player.QueueTabs", "Player.SidebarPinned", "Player.ShuffleRepeatInQueue", "Player.SmartQueue"].contains(note.object as? String) { self?.dress(); self?.reload() }
         }.store(in: &follow)
         dress()
+        // There it starts each time with the tab the listener keeps first.
+        if isCompact, let first = order.first { Self.tab = first; countTabs() }
     }
 
     /// Similar songs come from the streaming services, for as long as that part of the app offers them.
     private func makeFoot() {
-        guard let smart = Commands.all["smartQueue"] else { return foot.size(nil, 0) }
+        guard !isCompact, let smart = Commands.all["smartQueue"] else { return foot.size(nil, 0) }
         let words = stack(.vertical, 1, [label("Smart queue", 13, .medium), label("Adds similar songs when the queue runs out", 11, .regular, .secondaryLabelColor)])
         let on = ClosureSwitch("Smart queue", smart.isOn()) { _ in Commands.run("smartQueue") }
         on.isEnabled = smart.isAvailable()
@@ -149,7 +160,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         countTabs()
         tabs.menu = NSMenu([ActionItem("Move Left") { [weak self] in self?.moveTab(-1) }, ActionItem("Move Right") { [weak self] in self?.moveTab(1) }])
         let isPinned = settings.bool("Player.SidebarPinned")
-        pin.set(isPinned ? "pin.fill" : "pin", isPinned ? "Unpin" : "Pin to the side")
+        pin.set(isPinned ? "pin.fill" : "pin", isPinned ? "Unpin from the side" : "Pin to the side")
         pin.isOn = isPinned
         for button in [shuffle!, repeats!] { button.isHidden = !settings.bool("Player.ShuffleRepeatInQueue") }
     }
@@ -211,9 +222,12 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         }
         countTabs()
         stopAfter.isOn = queue.stopsAfter
+        stopAfter.hint = queue.stopsAfter ? "Keep playing after this song" : "Stop after this song"
         shuffle.isOn = queue.isShuffling
+        shuffle.hint = queue.isShuffling ? "Turn off shuffle" : "Shuffle"
         repeats.isOn = queue.repeats != .off
         repeats.set(queue.repeats == .one ? "repeat.1" : "repeat", ["Repeat off", "Repeat all", "Repeat one"][Int(queue.repeats.rawValue)])
+        repeats.hint = PlaybackMenus.repeatHint
 
         let catalog = Library.shared.current(), next = queue.upNext
         // The rows come back one for one, so a file outside the library still has its name.
@@ -287,12 +301,14 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         Notices.show("Removed from queue", Format.count(positions.count, "song"), symbol: "minus.circle", action: "Undo") { Player.shared.undoQueue() }
     }
 
+    /// Undo and Select All are in the Edit menu, and a tab is moved by dragging it or with its own menu.
     private func showMore() {
         var items = [PlaybackMenus.command("stopAfter"), PlaybackMenus.sorts(), .separator()] + PlaybackMenus.queueEdits()
-        items += [.separator(), ActionItem("Undo", "arrow.uturn.backward") { Player.shared.undoQueue() }.enabled(view.window?.undoManager?.canUndo ?? false),
-                  ActionItem("Select All") { [weak self] in self?.table.selectAll(nil) }.enabled(!shown.isEmpty),
-                  submenu("Move This Tab", nil, [ActionItem("Left") { [weak self] in self?.moveTab(-1) }.enabled(order.first != tab), ActionItem("Right") { [weak self] in self?.moveTab(1) }.enabled(order.last != tab)])]
-        NSMenu(items).drop(from: more)
+        if isCompact {
+            items = [ActionItem("Search the Queue", Icon.search) { [weak self] in self?.toggleSearch() },
+                     PlaybackMenus.command("shuffle"), PlaybackMenus.repeats(), .separator()] + items
+        }
+        NSMenu.brief(items).drop(from: more)
     }
 
     private func menu() -> NSMenu? {
@@ -300,19 +316,21 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         guard shown.indices.contains(row) else { return nil }
         let rows = table.selectedRowIndexes.contains(row) ? table.selectedRowIndexes.map { $0 } : [row]
         let picked = rows.filter(shown.indices.contains).map { shown[$0] }, song = songs[row]
-        var items: [NSMenuItem] = []
-        if picked.count == 1 { items.append(ActionItem("Play", "play") { [weak self] in self?.player.jump(to: picked[0]) }) }
-        items += [ActionItem("Play Next", "text.line.first.and.arrowtriangle.forward") { [weak self] in self?.player.playNext(picked) },
-                  ActionItem("Play Last", "text.line.last.and.arrowtriangle.forward") { [weak self] in self?.player.playLast(picked) }]
-        if picked.count == 1, canArrange {
-            items += [ActionItem("Move Up", "arrow.up") { [weak self] in self?.player.nudge(picked[0], by: -1) }.enabled(row > 0),
-                      ActionItem("Move Down", "arrow.down") { [weak self] in self?.player.nudge(picked[0], by: 1) }.enabled(row < shown.count - 1)]
+        let isOne = picked.count == 1
+        var items: [NSMenuItem] = isOne ? [ActionItem("Play", Icon.play) { [weak self] in self?.player.jump(to: picked[0]) }] : []
+        items += [ActionItem("Play Next", Icon.playNext) { [weak self] in self?.player.playNext(picked) },
+                  ActionItem("Play Last", Icon.playLast) { [weak self] in self?.player.playLast(picked) }]
+        if isOne, canArrange {
+            items.append(submenu("Move", Icon.move, [ActionItem("Move Up", Icon.up) { [weak self] in self?.player.nudge(picked[0], by: -1) }.enabled(row > 0),
+                                                     ActionItem("Move Down", Icon.down) { [weak self] in self?.player.nudge(picked[0], by: 1) }.enabled(row < shown.count - 1)]))
         }
-        items += [.separator(), submenu("Add To", "plus", Actions.addToMenu(picked.map { player.queue.files[$0] }))]
-        if picked.count == 1, !song.album.isEmpty { items.append(ActionItem("Go to Album", "square.stack") { Actions.openAlbum(of: song) }) }
-        items += [.separator(), ActionItem("Remove from Queue", "minus.circle") { [weak self] in self?.remove(rows) }]
-        if picked.count == 1, !song.artist.isEmpty { items.append(ActionItem("Remove Everything by \(song.artist)") { [weak self] in self?.player.removeEverything(by: song.artist) }) }
-        return NSMenu(items)
+        items.append(submenu("Add To", Icon.addTo, Array(Actions.addToMenu(picked.map { player.queue.files[$0] }).dropFirst())))
+        if isOne { items.append(.separator()) }
+        if isOne, !song.album.isEmpty { items.append(ActionItem("Go to Album", Icon.album) { Actions.openAlbum(of: song) }) }
+        if isOne, let artist = Library.shared.recent()?.artists(of: song).first, !artist.isEmpty { items.append(ActionItem("Go to Artist", Icon.artist) { Actions.openArtist(artist) }) }
+        items += [.separator(), ActionItem("Remove from Queue", Icon.remove) { [weak self] in self?.remove(rows) }]
+        if isOne, !song.artist.isEmpty { items.append(ActionItem("Remove Everything by \(song.artist)", "person.crop.circle.badge.minus") { [weak self] in self?.player.removeEverything(by: song.artist) }) }
+        return .brief(items)
     }
 
     // MARK: Dragging
@@ -420,6 +438,7 @@ private final class QueueRow: NSView {
 
     init() {
         super.init(frame: .zero)
+        cover.pictureSize = .row
         length.setContentCompressionResistancePriority(.required, for: .horizontal)
         let names = stack(.vertical, 1, [title, artist])
         add(cover, names, length)

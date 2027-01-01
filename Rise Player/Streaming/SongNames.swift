@@ -37,7 +37,7 @@ final class SongNames: @unchecked Sendable {
         return path.contains(":") && !path.hasPrefix("/") && (row.source ?? 0) & 1 == 0
     }
 
-    private func details(of path: String) -> Details? {
+    func details(of path: String) -> Details? {
         if let kept = lock.withLock({ known[path] }) { return kept }
         guard Streaming.isOn, let found = Streaming.shared.call(Details.self, "trackDetails", ["path": path]), !found.title.isEmpty else { return nil }
         lock.withLock { known[path] = found }
@@ -56,16 +56,22 @@ final class SongNames: @unchecked Sendable {
             // Several lists ask at about the same time.
             try? await Task.sleep(for: .milliseconds(120))
             let paths = lock.withLock { () -> [String] in defer { waiting = [] }; return waiting }
-            async let apple = appleSongs(paths)
-            async let spotify = spotifySongs(paths)
-            let found = await apple.merging(await spotify) { $1 }
+            let found = await find(paths)
             guard !found.isEmpty else { return }
-            lock.withLock { known.merge(found) { $1 } }
             Streaming.shared.call("noteSongs", ["songs": found.map { path, song in
                 ["path": path, "title": song.title, "artist": song.artist, "album": song.album, "artworkUrl": song.artworkUrl ?? NSNull(), "durationMs": song.duration] as JSON
             }])
             await MainActor.run { Player.shared.namesChanged() }
         }
+    }
+
+    /// Looks them up at their services.
+    func find(_ paths: [String]) async -> [String: Details] {
+        async let apple = appleSongs(paths)
+        async let spotify = spotifySongs(paths)
+        let found = await apple.merging(await spotify) { $1 }
+        lock.withLock { known.merge(found) { $1 } }
+        return found
     }
 
     /// Apple's public catalogue has many songs for one question.

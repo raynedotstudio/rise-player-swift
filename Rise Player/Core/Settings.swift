@@ -95,6 +95,18 @@ final class Settings: @unchecked Sendable {
         NotificationCenter.default.post(name: .recentChanged, object: nil)
     }
 
+    /// Gives items their right names. The order stays, for the core puts the last one it is told of first.
+    func rename(_ found: [String: (title: String, artist: String, album: String)]) {
+        let all = recent()
+        guard let last = all.lastIndex(where: { found[$0.path] != nil }) else { return }
+        for var item in all[...last].reversed() {
+            if let name = found[item.path] { (item.title, item.artist, item.album) = (name.title, name.artist, name.album) }
+            guard let data = try? JSONEncoder().encode(item) else { continue }
+            _ = rise_settings_recent_record(handle, String(decoding: data, as: UTF8.self))
+        }
+        NotificationCenter.default.post(name: .recentChanged, object: nil)
+    }
+
     func forgetRecent(_ path: String?) {
         _ = rise_settings_recent_clear(handle, path)
         NotificationCenter.default.post(name: .recentChanged, object: nil)

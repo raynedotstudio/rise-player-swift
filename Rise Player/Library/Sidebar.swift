@@ -25,7 +25,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private let outline = SidebarOutline()
     private let settings = ActionButton(title: " Settings", image: nil) { SettingsWindow.show() }
+    private let profile = ProfileButton()
     private var settingsLeading: [NSLayoutConstraint] = []
+    private var profileLeading: [NSLayoutConstraint] = []
     private var nodes: [Node] = []
     private var isSelecting = false
     private var isLoading = false
@@ -68,15 +70,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         settings.font = Typeface.font(13)
         settings.toolTip = "Settings"
         settings.setAccessibilityLabel("Settings")
-        view.add(scroll, settings)
+        view.add(scroll, profile, settings)
+        profileLeading = [profile.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24), profile.centerXAnchor.constraint(equalTo: view.centerXAnchor)]
+        activate(profile.heightAnchor.constraint(equalToConstant: 28), profile.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -4),
+                 profile.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -10))
         settingsLeading = [settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 25), settings.centerXAnchor.constraint(equalTo: view.centerXAnchor)]
         activate(scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                 scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor), scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
+                 scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor), scroll.bottomAnchor.constraint(equalTo: profile.topAnchor, constant: -8),
                  settings.heightAnchor.constraint(greaterThanOrEqualToConstant: 24), settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12))
         dressSettings()
 
         let centre = NotificationCenter.default
-        Publishers.Merge(centre.publisher(for: .playlistsChanged), centre.publisher(for: .placesChanged)).debounce(for: .milliseconds(30), scheduler: RunLoop.main)
+        Publishers.Merge3(centre.publisher(for: .playlistsChanged), centre.publisher(for: .placesChanged), centre.publisher(for: ExploreSource.changed)).debounce(for: .milliseconds(30), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.reload() }.store(in: &follow)
         centre.publisher(for: .settingChanged).compactMap { $0.object as? String }.filter { ["Hub.PlaylistsInPane", "Hub.ColourfulIcons", SidebarLayout.key].contains($0) }
             .debounce(for: .milliseconds(20), scheduler: RunLoop.main).sink { [weak self] _ in
@@ -91,6 +96,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         settings.imagePosition = isNarrow ? .imageOnly : .imageLeading
         settingsLeading[0].isActive = !isNarrow
         settingsLeading[1].isActive = isNarrow
+        profile.isNarrow = isNarrow
+        profile.dress()
+        profileLeading[0].isActive = !isNarrow
+        profileLeading[1].isActive = isNarrow
     }
 
     // MARK: What it has
@@ -236,8 +245,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !isSelecting, !isLoading, let page = (outline.item(atRow: outline.selectedRow) as? Node)?.page else { return }
-        RootViewController.current?.go(page)
-        if case .search = page { RootViewController.current?.focusSearch() }
+        if case .search = page { RootViewController.current?.openSearch() } else { RootViewController.current?.go(page) }
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) { folded(notification, true) }
@@ -280,10 +288,14 @@ extension SidebarViewController: NSMenuDelegate {
             return
         }
         if case .custom(let page) = node?.page, let eject = Self.ejecting(page) {
-            menu.addItem(ActionItem("Eject", "eject", handler: eject))
+            menu.addItem(ActionItem("Eject", Icon.eject, handler: eject))
             menu.addItem(.separator())
         }
-        for item in arranging(node) { menu.addItem(item) }
+        let rest = NSMenu.brief(arranging(node))
+        for item in rest.items {
+            rest.removeItem(item)
+            menu.addItem(item)
+        }
     }
 
     /// Puts out the device or disc of a page, if it is one that can be.
@@ -293,7 +305,7 @@ extension SidebarViewController: NSMenuDelegate {
     }
 
     private func arranging(_ node: Node?) -> [NSMenuItem] {
-        let customise = ActionItem("Customise Sidebar…", "slider.horizontal.3") { SidebarLayout.customise() }
+        let customise = ActionItem("Customise Sidebar…", Icon.customise) { SidebarLayout.customise() }
         let layout = SidebarLayout.read()
         // Several devices are one entry of the layout.
         var id = node?.id ?? ""
@@ -312,11 +324,11 @@ extension SidebarViewController: NSMenuDelegate {
         }
         let group = SidebarLayout.parent(of: id, in: layout)
         let hides = node.children.isEmpty
-            ? [item("Hide from Sidebar", "eye.slash", "hide", true)] + (group.isEmpty ? [] : [item("Hide Whole Section", "eye.slash", "hide", true, of: group)])
-            : [item("Hide Whole Section", "eye.slash", "hide", true)]
-        return [item("Move to Top", "arrow.up.to.line", "top", place > 0), item("Move Up", "arrow.up", "up", place > 0),
-                item("Move Down", "arrow.down", "down", place < all.count - 1), item("Move to Bottom", "arrow.down.to.line", "bottom", place < all.count - 1), .separator()]
-            + hides + [.separator(), customise]
+            ? [item("Hide from Sidebar", Icon.hide, "hide", true)] + (group.isEmpty ? [] : [item("Hide Whole Section", Icon.hide, "hide", true, of: group)])
+            : [item("Hide Whole Section", Icon.hide, "hide", true)]
+        let moves = [item("Move to Top", Icon.top, "top", place > 0), item("Move Up", Icon.up, "up", place > 0),
+                     item("Move Down", Icon.down, "down", place < all.count - 1), item("Move to Bottom", Icon.bottom, "bottom", place < all.count - 1)]
+        return [submenu("Move", Icon.move, moves)] + hides + [.separator(), customise]
     }
 }
 

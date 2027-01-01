@@ -29,3 +29,11 @@ if [ ! -f "$out/librise_core.dylib" ] || [ "$(cat "$out/stamp" 2>/dev/null)" != 
   mv "$out/librise_core.new" "$out/librise_core.dylib"
   echo "$stamp" > "$out/stamp"
 fi
+
+# The app compares newer cores with the version it has, and checks who signed them.
+if [ -n "${TARGET_BUILD_DIR:-}" ]; then
+  resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+  mkdir -p "$resources"
+  sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$core/Cargo.toml" | head -1 > "$resources/core-version.txt"
+  cp "$core/rise-core/src/extensions/release-key.der" "$resources/release-key.der"
+fi

@@ -1,0 +1,181 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.21176,0.70588,0.93333,1.00000",
+          "srgb:0.22745,0.48627,0.76863,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.09020,0.28235,0.41569,1.00000",
+          "srgb:0.06275,0.12157,0.23922,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "tinted",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.24314,0.24314,0.24314,1.00000",
+          "srgb:0.16471,0.16471,0.16471,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Play",
+      "layers": [
+        {
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:1.00000,1.00000,1.00000,1.00000",
+                  "srgb:1.00000,1.00000,1.00000,1.00000"
+                ]
+              }
+            }
+          ],
+          "glass": true,
+          "image-name": "play.svg",
+          "name": "play"
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.8
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.35
+      },
+      "blur-material": 0.5
+    },
+    {
+      "name": "Alpha",
+      "layers": [
+        {
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.29020,0.33333,0.41961,1.00000",
+                  "srgb:0.19608,0.23137,0.30588,1.00000"
+                ]
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.30588,0.30588,0.30588,1.00000",
+                  "srgb:0.23529,0.23529,0.23529,1.00000"
+                ]
+              }
+            }
+          ],
+          "glass": false,
+          "image-name": "checks.svg",
+          "name": "checks"
+        },
+        {
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.55294,0.60000,0.68627,1.00000",
+                  "srgb:0.40392,0.45098,0.54118,1.00000"
+                ]
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.68235,0.68235,0.68235,1.00000",
+                  "srgb:0.58824,0.58824,0.58824,1.00000"
+                ]
+              }
+            }
+          ],
+          "glass": true,
+          "image-name": "band.svg",
+          "name": "band"
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "Waves",
+      "layers": [
+        {
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.61176,0.61176,0.61176,1.00000",
+                  "srgb:0.50980,0.50980,0.50980,1.00000"
+                ]
+              }
+            }
+          ],
+          "glass": true,
+          "image-name": "orange.svg",
+          "name": "orange"
+        },
+        {
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.41569,0.41569,0.41569,1.00000",
+                  "srgb:0.33725,0.33725,0.33725,1.00000"
+                ]
+              }
+            }
+          ],
+          "glass": true,
+          "image-name": "purple.svg",
+          "name": "purple"
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

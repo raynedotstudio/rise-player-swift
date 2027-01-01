@@ -83,6 +83,9 @@ enum Folders {
     private static let known = (try? Core.call("folders.app")).flatMap(Core.object) as? [String: String] ?? [:]
     private static let override = ProcessInfo.processInfo.environment["RISE_DATA_DIR"]
 
+    /// Whether this is a run with a library of its own.
+    static var isAside: Bool { override != nil }
+
     static let state = folder("state")
     static let cache = override.map { $0 + "/cache" } ?? folder("cache")
     static let playlists = state + "/Playlists"

@@ -162,6 +162,7 @@ enum MainMenu {
     private static func help() -> NSMenuItem {
         let made = menu("Help", [], .help)
         NSApp.helpMenu = made.submenu
+        SettingsSearch.shared.start()
         return made
     }
 }

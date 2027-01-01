@@ -3,13 +3,22 @@ import Combine
 
 /// Songs under a page's header, with what else the page has to show after them. There can be very many, so
 /// rows are used again and nothing is asked of the core or the settings for one of them.
-class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
+class SongListPage: ScrollingPage, Finds, NSTableViewDataSource, NSTableViewDelegate {
     private enum Row { case header, heading(Int), song(Int), footer }
 
     let table = SongTable()
     private(set) var songs: [Entry] = []
     private var rows: [Row] = []
     private var headings: [(first: Int, title: String)] = []
+    /// The groups as they came, each with where its songs end.
+    private var groups: [(title: String, songs: Range<Int>)] = []
+    /// What is looked for, and what the songs are called, which is only read while something is.
+    private(set) var wanted = Wanted()
+    private var names: [String] = []
+    private var nothing: NSView?
+    /// Where the page was before anything was looked for.
+    private var before: CGFloat?
+    var findsIn: String? { nil }
     /// Every song by itself, in the order of the list.
     var paths: [String] { songs.compactMap(\.paths.first) }
     private var header = NSView()
@@ -20,9 +29,9 @@ class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
     var isAlbum = false
     /// The songs may be dragged into another order.
     var canArrange: Bool { false }
-    private var look = RowLook()
+    private var look = RowLook([])
     private var made: Jumps?
-    override var jumps: Jumps? { made }
+    override var jumps: Jumps? { wanted.isEmpty ? made : nil }
     private var follow: Set<AnyCancellable> = []
     private static let dragged = NSPasteboard.PasteboardType("studio.rayne.rise.row")
 
@@ -74,38 +83,85 @@ class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
     /// With groups, the list and what it plays have their order.
     func show(_ songs: [Entry], groups: [RowGroup] = [], letters: [JumpLetter] = [], jumps wantsJumps: Bool = true, empty: @autoclosure () -> NSView?) {
         let kept = Set(selected.compactMap { self.songs[$0].paths.first })
-        var rows: [Row] = [.header]
-        rows.reserveCapacity(songs.count + groups.count + 2)
-        headings = []
+        self.groups = []
         if groups.isEmpty {
             self.songs = songs
-            rows += songs.indices.map(Row.song)
         } else {
             var ordered: [Entry] = []
             ordered.reserveCapacity(songs.count)
-            for (place, group) in groups.enumerated() {
-                headings.append((rows.count, group.title))
-                rows.append(.heading(place))
-                for row in group.rows {
-                    rows.append(.song(ordered.count))
-                    ordered.append(songs[row])
-                }
+            for group in groups {
+                let first = ordered.count
+                ordered += group.rows.map { songs[$0] }
+                self.groups.append((group.title, first..<ordered.count))
             }
             self.songs = ordered
         }
+        names = []
+        made = groups.isEmpty || !wantsJumps ? nil : Jumps(groups, letters) { [weak self] in self?.go(toGroup: $0) }
+        look = RowLook(self.songs)
+        nothing = songs.isEmpty ? empty() : nil
+        lay(kept)
+    }
+
+    /// Makes the rows, of the songs that are looked for only. They keep their places in the whole list, so that is what plays.
+    private func lay(_ kept: Set<String>) {
+        if wanted.isEmpty { names = [] } else if names.isEmpty { names = songs.map(\.plain) }
+        var rows: [Row] = [.header]
+        rows.reserveCapacity(songs.count + groups.count + 2)
+        headings = []
+        func list(_ range: Range<Int>) -> [Row] { (wanted.isEmpty ? Array(range) : range.filter { wanted.fits(plain: names[$0]) }).map(Row.song) }
+        if groups.isEmpty { rows += list(songs.indices) }
+        for group in groups {
+            let own = list(group.songs)
+            guard !own.isEmpty || wanted.isEmpty else { continue }
+            rows.append(.heading(headings.count))
+            headings.append((rows.count - 1, group.title))
+            rows += own
+        }
+        let others = sift(hasSongs: rows.count > 1)
+        let isNone = !wanted.isEmpty && rows.count == 1 && !others
         if footer != nil { rows.append(.footer) }
         self.rows = rows
-        made = groups.isEmpty || !wantsJumps ? nil : Jumps(groups, letters) { [weak self] in self?.go(toGroup: $0) }
-        look = RowLook()
         table.reloadData()
         if !kept.isEmpty {
-            table.selectRowIndexes(IndexSet(rows.indices.filter { row in index(row).map { self.songs[$0].paths.first.map(kept.contains) == true } == true }), byExtendingSelection: false)
+            table.selectRowIndexes(IndexSet(rows.indices.filter { row in index(row).map { songs[$0].paths.first.map(kept.contains) == true } == true }), byExtendingSelection: false)
         }
-        settle(empty: songs.isEmpty ? empty() : nil, below: headerHeight)
+        settle(empty: nothing ?? (isNone ? noneFound() : nil), below: headerHeight)
         didScroll()
     }
 
-    private func index(_ row: Int) -> Int? { if rows.indices.contains(row), case .song(let index) = rows[row] { index } else { nil } }
+    /// Leaves what is looked for of the rest of the page, and says whether there is any.
+    func sift(hasSongs: Bool) -> Bool { false }
+
+    func find(_ text: String) {
+        let new = Wanted(text)
+        guard new != wanted else { return }
+        let was = offset
+        if wanted.isEmpty { before = super.offset }
+        wanted = new
+        lay(Set(selected.compactMap { songs[$0].paths.first }))
+        // What is found begins under the header, however far down the list was.
+        goTo(new.isEmpty ? was : min(super.offset, max(headerHeight - 120, 0)))
+        if new.isEmpty { before = nil }
+    }
+
+    /// Coming back, nothing is looked for, so what counts is the place in the whole list.
+    override var offset: CGFloat {
+        get { before ?? super.offset }
+        set { super.offset = newValue }
+    }
+
+    /// The rows that can be seen, with their songs.
+    var shownRows: [(row: SongRow, song: Entry)] {
+        let seen = table.rows(in: table.visibleRect)
+        return (seen.lowerBound..<seen.upperBound).compactMap { at in
+            guard let song = index(at), let row = table.view(atColumn: 0, row: at, makeIfNecessary: true) as? SongRow else { return nil }
+            return (row, songs[song])
+        }
+    }
+
+    /// The place in the whole list of the song in this row.
+    func index(_ row: Int) -> Int? { if rows.indices.contains(row), case .song(let index) = rows[row] { index } else { nil } }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
@@ -128,14 +184,14 @@ class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
             let id = NSUserInterfaceItemIdentifier("row")
             let view = tableView.makeView(withIdentifier: id, owner: nil) as? SongRow ?? SongRow()
             view.identifier = id
-            view.show(songs[index], number: isAlbum ? songs[index].trackNumber : nil, shaded: index % 2 == 0, look)
+            view.show(songs[index], number: isAlbum ? songs[index].trackNumber : nil, shaded: row % 2 == 1, look)
             view.playing = state(songs[index])
             view.play = { [weak self] in self?.play(from: index) }
             return view
         case .heading(let group):
             let holder = NSView()
             let title = headings[group].title
-            let words: NSView = made.map { jumps in GroupHeading(title, points: 16) { jumps.open(from: $0, $0.bounds) } } ?? label(title, 16, .semibold)
+            let words: NSView = jumps.map { jumps in GroupHeading(title, points: 16) { jumps.open(from: $0, $0.bounds) } } ?? label(title, 16, .semibold)
             holder.add(words)
             activate(words.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: pageHeader == nil ? 28 : 24), words.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -6),
                      words.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -28))
@@ -165,7 +221,7 @@ class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
 
     override func looksChanged() {
         super.looksChanged()
-        look = RowLook()
+        look = RowLook(songs)
         // Rows that only change their height move there by themselves, and are drawn halfway.
         let was = offset, chosen = table.selectedRowIndexes
         table.reloadData()
@@ -186,7 +242,7 @@ class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
     override func didScroll() {
         super.didScroll()
         guard let pageHeader else { return }
-        guard let made, pageHeader.isScrolled, !headings.isEmpty else { return pageHeader.heading = nil }
+        guard let jumps, pageHeader.isScrolled, !headings.isEmpty else { return pageHeader.heading = nil }
         let row = table.row(at: NSPoint(x: 10, y: scroll.contentView.bounds.minY + pageHeader.shownHeight))
         guard row >= 0 else { return }
         var low = 0, high = headings.count - 1
@@ -195,7 +251,7 @@ class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
             if headings[middle].first <= row { low = middle } else { high = middle - 1 }
         }
         pageHeader.heading = headings[low].title
-        pageHeader.openHeading = { made.open(from: $0, $0.bounds) }
+        pageHeader.openHeading = { jumps.open(from: $0, $0.bounds) }
     }
 
     // MARK: Doing
@@ -203,8 +259,7 @@ class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
     var selected: [Int] { table.selectedRowIndexes.compactMap(index) }
 
     func select(songs range: Range<Int>) {
-        // The first row is the header.
-        table.selectRowIndexes(IndexSet(integersIn: range.lowerBound + 1..<range.upperBound + 1), byExtendingSelection: false)
+        table.selectRowIndexes(IndexSet(rows.indices.filter { index($0).map(range.contains) == true }), byExtendingSelection: false)
     }
 
     @objc private func clicked() {
@@ -226,14 +281,16 @@ class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
 
     func removeSelected() {}
     var canRemove: Bool { false }
-    func extraMenu(_ indexes: [Int]) -> [NSMenuItem] { [] }
+    /// What a page of its own order can do with its rows.
+    func rowActions(_ indexes: [Int]) -> (arrange: [NSMenuItem], remove: NSMenuItem?) { ([], nil) }
 
     private func menu() -> NSMenu? {
         guard let clicked = index(table.clickedRow) else { return nil }
         let chosen = selected.contains(clicked) ? selected : [clicked]
+        let own = rowActions(chosen)
         return Actions.menu(chosen.map { songs[$0] }, play: { [weak self] in
             chosen.count == 1 ? self?.play(from: clicked) : Player.shared.play(chosen.compactMap { self?.songs[$0].paths.first })
-        }, extra: extraMenu(chosen))
+        }, arrange: own.arrange, remove: own.remove)
     }
 
     // MARK: Dragging
@@ -250,7 +307,7 @@ class SongListPage: ScrollingPage, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
-        guard canArrange, info.draggingSource as? NSTableView === tableView, operation == .above, row >= 1, row <= songs.count + 1 else { return [] }
+        guard canArrange, wanted.isEmpty, info.draggingSource as? NSTableView === tableView, operation == .above, row >= 1, row <= songs.count + 1 else { return [] }
         return .move
     }
 
@@ -329,8 +386,15 @@ struct RowLook {
     let genre = Settings.shared.bool("Look.RowGenre")
     let year = Settings.shared.bool("Look.RowYear")
     let length = Settings.shared.bool("Look.RowLength")
-    let logos = Settings.shared.bool("Look.ServiceLogos") && Streaming.hasKeptSessions
     let corners = Theme.coverCorners(40)
+    /// Every row keeps the room that the fullest one needs for its logos, so that the columns line up.
+    let logos: CGFloat
+
+    init(_ songs: [Entry]) {
+        let most = ServiceLogos.most(songs.lazy.map { $0.source ?? 0 })
+        let some = Settings.shared.bool("Look.ServiceLogos") && Streaming.hasKeptSessions ? 1 : 0
+        logos = ServiceLogos.width(max(most, some))
+    }
 }
 
 /// One song: its cover or number, then as many of its details as there is room for.
@@ -338,7 +402,7 @@ final class SongRow: NSView {
     enum Playing { case no, playing, paused }
 
     private let shade = FillView(corners: 8)
-    private let cover = CoverView()
+    let cover = CoverView()
     private let number = label("", 13, .regular, .secondaryLabelColor)
     private let scrim = FillView(.black.withAlphaComponent(0.5))
     private let bars = PlayingBars()
@@ -357,13 +421,14 @@ final class SongRow: NSView {
         return made
     }()
     private var numbered = false
-    private var keepsLogos = false
+    private var logoRoom: CGFloat = 0
     private var hovered = false { didSet { if hovered != oldValue { showPlaying() } } }
     var play: () -> Void = {}
     var playing = Playing.no { didSet { showPlaying() } }
 
     init() {
         super.init(frame: .zero)
+        cover.pictureSize = .row
         number.alignment = .center
         length.alignment = .right
         length.font = Typeface.digits(12, .regular)
@@ -374,10 +439,19 @@ final class SongRow: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
+    /// After the page has been shown another way, as of a card.
+    func comeIn(after delay: Double, withCover: Bool) {
+        if withCover { return CoverFlights.appear(self, after: delay + 0.04) }
+        for words in parts where words !== cover { CoverFlights.appear(words, after: delay + 0.12) }
+    }
+
+    private var parts: [NSView] { [shade, cover, number, title, artist, album, genre, year, length, logos] }
+
     func show(_ song: Entry, number track: Int?, shaded: Bool, _ look: RowLook) {
+        for view in [self] + parts { CoverFlights.rest(view) }
         hovered = false
         numbered = track != nil
-        keepsLogos = look.logos
+        logoRoom = look.logos
         shade.colour = shaded && look.shades ? Theme.rowShade : nil
         title.stringValue = song.title
         artist.stringValue = song.artist
@@ -453,9 +527,8 @@ final class SongRow: NSView {
             length.frame = NSRect(x: right, y: middle - 8, width: 56, height: 16)
             right -= 14
         }
-        if keepsLogos || logos.width > 0 {
-            // Every row keeps the room for one, so that the columns line up.
-            right -= max(logos.width, 19) + 8
+        if logoRoom > 0 {
+            right -= logoRoom + 8
             logos.frame = NSRect(x: right, y: middle - 8, width: logos.width, height: 16)
         }
         column(year, 60, from: 640)

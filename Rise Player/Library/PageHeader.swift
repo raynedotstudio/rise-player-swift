@@ -3,8 +3,7 @@ import AppKit
 /// The title of a page and its buttons. It stays at the top while the page scrolls behind it, smaller, with
 /// the buttons beside the title when the listener wants them there.
 final class PageHeader: NSView {
-    private let back = NSVisualEffectView()
-    private let line = FillView(.separatorColor)
+    private let back = SoftEdge()
     private let picture = NSImageView()
     private let title: NSTextField
     /// What can be done with the page, and then how it is shown, which goes at the other end of a row of their own.
@@ -43,7 +42,14 @@ final class PageHeader: NSView {
     /// Told when it needs another height at rest.
     var resized: () -> Void = {}
     /// Cover Flow has no room to spare, so it has them beside the title always.
-    var isFlow = false { didSet { if isFlow != oldValue { place(animated: false) } } }
+    private(set) var isFlow = false
+
+    /// Made small for covers that flow, or as large as it was.
+    func setFlow(_ isIt: Bool, animated: Bool) {
+        guard isIt != isFlow else { return }
+        isFlow = isIt
+        place(animated: animated)
+    }
     private(set) var isScrolled = false
     private static let top: CGFloat = 52
     private static let side: CGFloat = 24
@@ -56,13 +62,8 @@ final class PageHeader: NSView {
         symbolName = symbol
         keepsBeside = beside
         super.init(frame: .zero)
-        back.material = .headerView
-        back.blendingMode = .withinWindow
-        back.state = .followsWindowActiveState
-        back.alphaValue = 0
-        line.alphaValue = 0
         title.setAccessibilityRole(.init(rawValue: "AXHeading"))
-        for view in [back, line, picture, title] + self.buttons { addSubview(view) }
+        for view in [picture, title] + self.buttons { addSubview(view) }
         showIcon()
     }
 
@@ -73,6 +74,21 @@ final class PageHeader: NSView {
         get { title.stringValue }
         set { title.stringValue = newValue; needsLayout = true }
     }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if let superview { back.lay(in: superview, under: self) }
+    }
+
+    /// Wider than the page, as it would be darker along the sides where there is nothing to blur.
+    private func edge(_ height: CGFloat) {
+        guard let superview else { return }
+        let tall = height + SoftEdge.reach, top = superview.isFlipped ? frame.minY : frame.maxY - tall
+        back.place(NSRect(x: -40, y: top, width: superview.bounds.width + 80, height: tall))
+    }
+
+    /// What the window takes on behind it.
+    var glaze: NSColor? { didSet { back.colour = glaze } }
 
     /// The settings that say how it looks have changed.
     func refresh() {
@@ -112,10 +128,14 @@ final class PageHeader: NSView {
 
     private func place(animated: Bool) {
         let parts = [picture, title] + buttons + (extra.map { [$0] } ?? [])
-        let were = parts.map { convert($0.frame, to: nil) }
+        let were = parts.map { convert($0.frame, to: nil) }, start = buttons.first { !$0.isHidden }, wasBeside = start.map { $0.frame.minY < title.frame.maxY }
         arrange()
         if animated {
-            for (part, was) in zip(parts, were) where !part.isHidden { Motion.glide(part, from: was, scaled: part === title || part === picture) }
+            // The commands would cross the title on their way to another row, and come in there instead.
+            let jumps = start.map { $0.frame.minY < title.frame.maxY } != wasBeside, own = buttons.prefix(commands)
+            for (part, was) in zip(parts, were) where !part.isHidden {
+                if jumps, own.contains(where: { $0 === part }) { CoverFlights.appear(part, after: 0.08) } else { Motion.glide(part, from: was, scaled: part === title || part === picture) }
+            }
         }
         resized()
     }
@@ -213,10 +233,8 @@ final class PageHeader: NSView {
             groupHeading.frame = NSRect(x: Self.side, y: plan.height - 4, width: min(groupHeading.intrinsicContentSize.width, bounds.width - Self.side * 2), height: 24)
             plan.height += 26
         }
-        back.frame = NSRect(x: 0, y: 0, width: bounds.width, height: plan.height)
-        line.frame = NSRect(x: 0, y: plan.height - 1, width: bounds.width, height: 1)
-        let level: CGFloat = isScrolled ? 1 : 0
-        if back.alphaValue != level { Motion.run(window == nil ? 0 : 0.2, { back.animator().alphaValue = level; line.animator().alphaValue = level }) }
+        edge(plan.height)
+        back.show(isScrolled, animated: window != nil)
         shownHeight = plan.height
     }
 
@@ -228,7 +246,7 @@ final class PageHeader: NSView {
         let local = convert(point, from: superview)
         guard local.y <= shownHeight else { return nil }
         let hit = super.hitTest(point)
-        return hit === self || hit === back || hit === line ? (isScrolled ? self : nil) : hit
+        return hit === self ? (isScrolled ? self : nil) : hit
     }
 }
 
@@ -257,12 +275,12 @@ class ScrollingPage: PageViewController {
         scroll.hasVerticalScroller = true
         scroll.automaticallyAdjustsContentInsets = false
         view.add(scroll)
-        // The page keeps clear of the sidebar, which floats over the window's edge.
-        activate(scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        // It goes on under the sidebars, and only what is in it keeps clear of them.
+        activate(scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                  scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor))
         if let pageHeader {
             view.add(pageHeader)
-            activate(pageHeader.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), pageHeader.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            activate(pageHeader.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), pageHeader.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
                      pageHeader.topAnchor.constraint(equalTo: view.topAnchor), pageHeader.heightAnchor.constraint(equalToConstant: 240))
             pageHeader.resized = { [weak self] in self?.inset() }
         }
@@ -275,6 +293,13 @@ class ScrollingPage: PageViewController {
 
     deinit { scrolling.map(NotificationCenter.default.removeObserver) }
 
+    /// What the sidebars cover of it.
+    struct Sides: Equatable { var left: CGFloat = 0, right: CGFloat = 0 }
+    private(set) var sides = Sides()
+    /// Its layout leaves room for them itself, so that rows that scroll sideways go on under them.
+    var keepsSides: Bool { false }
+    func sidesChanged() {}
+
     func didScroll() { pageHeader?.scrolled(offset) }
 
     override func viewDidLayout() {
@@ -284,16 +309,22 @@ class ScrollingPage: PageViewController {
 
     private func inset() {
         guard isViewLoaded else { return }
-        let new = NSEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
-        guard new.top != scroll.contentInsets.top || new.bottom != scroll.contentInsets.bottom else { return }
+        let safe = view.safeAreaInsets, sides = Sides(left: safe.left, right: safe.right)
+        if sides != self.sides {
+            self.sides = sides
+            sidesChanged()
+        }
+        let new = NSEdgeInsets(top: topInset, left: keepsSides ? 0 : sides.left, bottom: bottomInset, right: keepsSides ? 0 : sides.right), was = scroll.contentInsets
+        scroll.scrollerInsets.right = keepsSides ? sides.right : 0
+        guard new.top != was.top || new.bottom != was.bottom || new.left != was.left || new.right != was.right else { return }
         let atTop = scroll.contentView.bounds.minY <= -scroll.contentInsets.top + 1
         scroll.contentInsets = new
         emptyTop?.constant = topInset
-        if atTop { goTo(0) }
+        if atTop { goTo(0) } else if new.left != was.left { goTo(scroll.contentView.bounds.minY + new.top) }
     }
 
     func goTo(_ offset: CGFloat) {
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: offset - scroll.contentInsets.top))
+        scroll.contentView.scroll(to: NSPoint(x: -scroll.contentInsets.left, y: offset - scroll.contentInsets.top))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
@@ -308,7 +339,7 @@ class ScrollingPage: PageViewController {
             view.addSubview(made, positioned: .above, relativeTo: scroll)
             let top = made.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset + below)
             emptyTop = below == 0 ? top : nil
-            activate(made.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), made.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            activate(made.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), made.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
                      top, made.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -60))
         } else if let to = pending {
             pending = nil

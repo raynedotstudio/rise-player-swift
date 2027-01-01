@@ -182,6 +182,9 @@ enum Shortcuts {
         return held + (shown[name] ?? (name.hasPrefix("NumPad") ? "Keypad " + name.dropFirst(6) : name))
     }
 
+    /// Words with the key of a command after them, if it has one.
+    static func tip(_ words: String, _ id: String) -> String { keys(id).first.map { "\(words) (\(text($0)))" } ?? words }
+
     /// As it is read out.
     static func spoken(_ key: String) -> String {
         let (flags, name) = split(key)

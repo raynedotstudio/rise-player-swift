@@ -41,13 +41,16 @@ class SidebarPage: NSViewController {
 
     private func showPin() {
         let isPinned = Settings.shared.bool("Player.SidebarPinned")
-        pin.set(isPinned ? "pin.fill" : "pin", isPinned ? "Unpin" : "Pin to the side")
+        pin.set(isPinned ? "pin.fill" : "pin", isPinned ? "Unpin from the side" : "Pin to the side")
         pin.isOn = isPinned
     }
 }
 
 /// The settings beside what they change, one part of them at a time. The Settings window has the same ones.
-final class SettingsPanel: SidebarPage {
+final class SettingsPanel: SidebarPage, SettingsHost {
+    /// In place of the panes while a page of one is open.
+    private let heading = label("", 13, .semibold)
+    private var back: IconButton!
     private let parts = NSPopUpButton()
     private var pane = SettingsPane.nowPlaying
     private var form: SettingsForm?
@@ -76,23 +79,35 @@ final class SettingsPanel: SidebarPage {
         parts.target = self
         parts.action = #selector(choose)
         parts.setAccessibilityLabel("Part of the settings")
-        body.add(parts)
+        back = IconButton("chevron.left", "Back", side: 28, points: 12) { [weak self] in
+            if let parent = self?.pane.parent { self?.show(parent) }
+        }
+        body.add(parts, back, heading)
+        activate(back.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 10), back.centerYAnchor.constraint(equalTo: parts.centerYAnchor),
+                 heading.leadingAnchor.constraint(equalTo: back.trailingAnchor, constant: 4), heading.centerYAnchor.constraint(equalTo: parts.centerYAnchor),
+                 heading.trailingAnchor.constraint(lessThanOrEqualTo: body.trailingAnchor, constant: -16))
         activate(parts.topAnchor.constraint(equalTo: body.topAnchor), parts.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 16), parts.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -16))
         // The part that is about what is on the screen.
         let isPlaying = RootViewController.current?.isShowingPlayer ?? false
-        let last = SettingsPane(rawValue: Settings.shared.string(SettingsWindow.lastPane)) ?? .general
-        show(!isPlaying ? last : Player.shared.now?.isVideo == true ? .video : .nowPlaying)
+        let last = SettingsPane(kept: Settings.shared.string(SettingsWindow.lastPane)) ?? .general
+        if !isPlaying { show(last) } else if Player.shared.now?.isVideo == true { show(.playback, row: "Video") } else { show(.nowPlaying) }
     }
 
     @objc private func choose() {
         guard let pane = parts.selectedItem?.representedObject as? SettingsPane else { return }
         show(pane)
-        SettingsWindow.remember(pane)
     }
 
-    func show(_ pane: SettingsPane) {
+    func show(_ pane: SettingsPane, row: String? = nil) {
+        let pane = row.map(pane.holding) ?? pane
+        // What it opens with was not chosen.
+        if form != nil { SettingsWindow.remember(pane) }
         self.pane = pane
-        parts.selectItem(withTitle: pane.title)
+        parts.selectItem(withTitle: (pane.parent ?? pane).title)
+        parts.isHidden = pane.parent != nil
+        back.isHidden = pane.parent == nil
+        heading.isHidden = pane.parent == nil
+        heading.stringValue = pane.title
         form?.view.removeFromSuperview()
         form?.removeFromParent()
         let made = SettingsForm(pane.groups() + SettingsExtras.groups(pane), footer: SettingsReset.footer(pane), margin: 16)
@@ -102,6 +117,7 @@ final class SettingsPanel: SidebarPage {
         activate(made.view.topAnchor.constraint(equalTo: parts.bottomAnchor, constant: 8), made.view.leadingAnchor.constraint(equalTo: body.leadingAnchor),
                  made.view.trailingAnchor.constraint(equalTo: body.trailingAnchor), made.view.bottomAnchor.constraint(equalTo: body.bottomAnchor))
         Motion.appear(made.view)
+        if let row { DispatchQueue.main.async { [weak made] in made?.reveal(row) } }
     }
 }
 

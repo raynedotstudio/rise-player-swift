@@ -138,7 +138,7 @@ final class HomePage: GridPage {
                 let entry = rows.indices.contains(place) ? rows[place] : nil
                 var item = GridItem(title: played.title, subtitle: played.artist.isEmpty ? (played.isVideo ? "Video" : played.album) : played.artist, art: entry?.art ?? played.path,
                                     symbol: played.isVideo ? "film" : "music.note", open: play, play: play,
-                                    menu: { entry.map { Actions.menu([$0], play: play, recent: true) } ?? NSMenu([ActionItem("Play", "play", handler: play)]) })
+                                    menu: { entry.map { Actions.menu([$0], play: play, recent: true) } ?? NSMenu([ActionItem("Play", Icon.play, handler: play)]) })
                 item.entry = entry
                 item.files = [played.path]
                 item.source = entry?.source ?? 0

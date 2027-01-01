@@ -19,6 +19,17 @@ protocol PanelPlace: AnyObject {
     func give(_ width: CGFloat, isColumn: Bool)
     /// What to move along rather than have it jump.
     var panelMoves: [NSView] { get }
+    /// The sidebar at the end of the window that a pinned one goes into, where the place has one.
+    var panelItem: NSSplitViewItem? { get }
+}
+
+extension PanelPlace {
+    var panelItem: NSSplitViewItem? { nil }
+}
+
+/// What a pinned panel goes into. The system draws it as it does the sidebar at the other end.
+final class PanelColumn: NSViewController {
+    override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 600)) }
 }
 
 /// The queue, the lyrics, the settings or the look of the video at the end of the window, the same wherever the listener is. Pinned it is a column of its own from top to
@@ -33,6 +44,9 @@ final class HubPanel: NSViewController, PanelHost {
     /// Covers go by under it, so the words need more than glass behind them.
     private let shade = FillView(corners: 18)
     private let line = FillView(.separatorColor)
+    /// What a sidebar is made of, for where there is no real one to go into.
+    private let material = NSVisualEffectView()
+    private var edge: NSView!
     private var inside: NSViewController?
     private weak var place: PanelPlace?
     private var width: NSLayoutConstraint!
@@ -56,9 +70,15 @@ final class HubPanel: NSViewController, PanelHost {
         view = PanelView { [weak self] in self?.show(nil) } dressed: { [weak self] in self?.tint() }
         view.isHidden = true
         glass.cornerRadius = 18
-        view.add(glass, line)
+        material.material = .sidebar
+        material.blendingMode = .behindWindow
+        material.state = .followsWindowActiveState
+        material.isHidden = true
+        view.add(material, glass, line)
         glass.fill(view)
+        material.fill(view)
         let edge = SideEdge { [weak self] at in self?.drag(to: at) }
+        self.edge = edge
         holder.add(shade, edge)
         shade.fill(holder)
         glass.show(holder)
@@ -89,10 +109,18 @@ final class HubPanel: NSViewController, PanelHost {
         top = view.topAnchor.constraint(equalTo: area.topAnchor)
         end = view.trailingAnchor.constraint(equalTo: area.trailingAnchor, constant: -Self.gap)
         activate(top, end, bottom)
-        for part in [area, place.panelFoot] {
+        for part in [area, place.panelFoot] + (place.panelItem.map { [$0.viewController.view] } ?? []) {
             part.postsFrameChangedNotifications = true
-            NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: part).sink { [weak self] _ in self?.arrange() }.store(in: &follow)
+            NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: part).sink { [weak self] _ in self?.resized() }.store(in: &follow)
         }
+    }
+
+    /// The listener moves the edge of the real sidebar as they do that of any other.
+    private func resized() {
+        if isInSidebar, NSEvent.pressedMouseButtons & 1 == 1, let width = place?.panelItem?.viewController.view.frame.width, width >= Self.narrowest {
+            Settings.shared.set("Player.SidebarWidth", Double(width.rounded()))
+        }
+        arrange()
     }
 
     // MARK: Showing it
@@ -111,13 +139,16 @@ final class HubPanel: NSViewController, PanelHost {
                 inside?.view.layoutSubtreeIfNeeded()
             } else {
                 remove(before)
-                view.isHidden = false
                 view.layer?.removeAnimation(forKey: "leaving")
                 tint()
+                moves = animated
                 settle(animated) { self.arrange() }
-                if animated { Motion.slideIn(view, by: CGVector(dx: width.constant + Self.gap, dy: 0), fades: false, seconds: Motion.settles) }
+                moves = false
+                if animated, isInSidebar { slideColumn(by: width.constant, fades: false) }
+                if animated, !isInSidebar { Motion.slideIn(view, by: CGVector(dx: width.constant + Self.gap, dy: 0), fades: false, seconds: Motion.settles) }
             }
         } else {
+            if isInSidebar { leaveSidebar() }
             settle(animated) { self.arrange() }
             leave(animated)
         }
@@ -158,6 +189,7 @@ final class HubPanel: NSViewController, PanelHost {
             inside = nil
             view.isHidden = true
             view.layer?.removeAnimation(forKey: "leaving")
+            place?.panelArea.needsLayout = true
         }
         guard animated, Motion.isOn, view.window != nil, let layer = view.layer else { return done() }
         let move = CABasicAnimation(keyPath: "transform.translation.x")
@@ -175,9 +207,74 @@ final class HubPanel: NSViewController, PanelHost {
 
     // MARK: Where it is
 
+    private static let narrowest: CGFloat = 300, widest: CGFloat = 560
+    /// Its contents are in the sidebar of the window rather than in the card.
+    private(set) var isInSidebar = false
+    /// It is being opened, and has its own way in.
+    private var moves = false
+
     private var wanted: CGFloat {
         let chosen = CGFloat(Settings.shared.int("Player.SidebarWidth")), room = place?.panelRoom ?? 0
-        return min(max(chosen > 1 ? chosen : 360, 300), 560, max(room - 2 * Self.gap, 300))
+        return min(max(chosen > 1 ? chosen : 360, Self.narrowest), Self.widest, max(room - 2 * Self.gap, Self.narrowest))
+    }
+
+    /// Puts the contents into the sidebar, or back into the card.
+    private func house(inSidebar isIt: Bool) {
+        guard isIt != isInSidebar, let slot = place?.panelItem?.viewController.view else { return }
+        isInSidebar = isIt
+        glass.clear()
+        holder.removeFromSuperview()
+        if isIt {
+            holder.translatesAutoresizingMaskIntoConstraints = false
+            slot.addSubview(holder)
+            holder.fill(slot)
+        } else {
+            holder.translatesAutoresizingMaskIntoConstraints = true
+            glass.show(holder)
+        }
+        edge.isHidden = isIt
+    }
+
+    /// The window has put its sidebars where they were last time, whether or not there is something to show in this one.
+    func restore() { arrange() }
+
+    /// What is in the sidebar leaves it as a sheet that looks the same, as a real one is gone at once.
+    private func leaveSidebar() {
+        house(inSidebar: false)
+        for side in [top, bottom, end] as [NSLayoutConstraint] { set(side, 0) }
+        material.isHidden = false
+        line.isHidden = false
+        glass.cornerRadius = 0
+        glass.isBare = true
+        view.isHidden = false
+        view.superview?.layoutSubtreeIfNeeded()
+    }
+
+    /// The whole of the sidebar, with what it is made of.
+    private func slideColumn(by way: CGFloat, fades: Bool) {
+        var whole = place?.panelItem?.viewController.view
+        while let above = whole?.superview, !(above is NSSplitView) { whole = above }
+        if let whole { Motion.slideIn(whole, by: CGVector(dx: way, dy: 0), fades: fades, seconds: Motion.settles) }
+    }
+
+    /// Opens or shuts the sidebar at the end of the window. It is there or gone at once, and what is beside it is laid out only once.
+    private func open(_ item: NSSplitViewItem, _ isOpen: Bool, _ width: CGFloat) {
+        if isOpen, item.minimumThickness != width || item.maximumThickness != width, NSEvent.pressedMouseButtons & 1 == 0 {
+            // It comes as wide as it was left, and can then be made another width.
+            item.minimumThickness = min(width, item.maximumThickness)
+            item.maximumThickness = width
+            item.minimumThickness = width
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak item] in
+                item?.minimumThickness = Self.narrowest
+                item?.maximumThickness = Self.widest
+            }
+        }
+        guard item.isCollapsed == isOpen else { return }
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.allowsImplicitAnimation = false
+        item.isCollapsed = !isOpen
+        NSAnimationContext.endGrouping()
     }
 
     /// Has the page change at once and lets what is on it follow.
@@ -189,25 +286,52 @@ final class HubPanel: NSViewController, PanelHost {
         }
     }
 
+    private var isArranging = false, isOutdated = false
+
     /// Beside the page only where that leaves enough of it, and above the controls where the two would meet.
     private func arrange() {
         guard let place, bottom != nil else { return }
+        // One change moves others, each of which would begin anew.
+        guard !isArranging else { return isOutdated = true }
+        isArranging = true
+        isOutdated = false
+        defer {
+            isArranging = false
+            // The page may only have got its size meanwhile.
+            if isOutdated, width.constant != self.wanted { arrange() }
+        }
         let area = place.panelArea, wanted = wanted
         if width.constant != wanted { width.constant = wanted }
         let takes = isPinned && place.panelRoom - wanted >= Self.least
         isColumn = panel != nil && takes
-        place.give(panel == nil ? 0 : wanted + (takes ? 0 : Self.gap), isColumn: takes)
+        let item = place.panelItem
+        place.give(panel == nil || takes && item != nil ? 0 : wanted + (takes ? 0 : Self.gap), isColumn: takes)
         // One that is leaving stays as it was.
-        guard panel != nil else { return }
-        let foot = place.panelFoot.frame, safe = area.safeAreaInsets.top
-        let meets = !isColumn && place.isPanelFootShown && foot.maxX + Self.gap > area.bounds.width - Self.gap - wanted
-        set(end, isColumn ? 0 : -Self.gap)
-        set(top, isColumn ? 0 : safe + 4)
-        set(bottom, isColumn ? 0 : meets ? -(foot.maxY + Self.gap) : -Self.gap)
+        guard panel != nil else { return item.map { open($0, false, wanted) } ?? () }
+        if let item {
+            let was = isInSidebar
+            glass.isBare = false
+            house(inSidebar: isColumn)
+            view.isHidden = isColumn
+            open(item, isColumn, wanted)
+            if was != isInSidebar, !moves { isInSidebar ? slideColumn(by: 30, fades: true) : Motion.slideIn(view, by: CGVector(dx: 30, dy: 0)) }
+        } else {
+            view.isHidden = false
+        }
+        // In a sidebar of its own the card stays as it would be without, out of sight.
+        let fills = isColumn && item == nil
+        area.layoutSubtreeIfNeeded()
+        let foot = place.panelFoot.convert(place.panelFoot.bounds, to: area), safe = area.safeAreaInsets.top
+        let meets = !fills && place.isPanelFootShown && foot.maxX + Self.gap > area.bounds.width - Self.gap - wanted
+        set(end, fills ? 0 : -Self.gap)
+        set(top, fills ? 0 : safe + 4)
+        set(bottom, fills ? 0 : meets ? -(foot.maxY + Self.gap) : -Self.gap)
         if let insideTop { set(insideTop, isColumn ? max(safe, 12) + 4 : 12) }
-        glass.cornerRadius = isColumn ? 0 : 18
+        glass.cornerRadius = fills ? 0 : 18
         shade.corners = isColumn ? 0 : 18
-        line.isHidden = !isColumn
+        line.isHidden = !fills
+        material.isHidden = !fills
+        if item == nil { glass.isBare = isColumn }
         tint()
     }
 
@@ -221,7 +345,8 @@ final class HubPanel: NSViewController, PanelHost {
 
     private func tint() {
         let page = Theme.page(Player.shared.accent, dark: Theme.isDark(view), setting: "Look.SidebarTint") ?? .windowBackgroundColor
-        let colour = page.withAlphaComponent(isColumn || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.86)
+        // A sidebar shows what it is made of.
+        let colour = isColumn ? .clear : page.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.86)
         if shade.colour != colour { shade.colour = colour }
     }
 
@@ -247,7 +372,7 @@ final class HubPanel: NSViewController, PanelHost {
 
     /// The controls have the buttons that open it, so a click there is none elsewhere.
     func clicked(at point: NSPoint) {
-        guard goesByItself, let foot = place?.panelFoot, ![view, foot].contains(where: { $0.bounds.contains($0.convert(point, from: nil)) }) else { return }
+        guard goesByItself, let foot = place?.panelFoot, ![holder, foot].contains(where: { $0.bounds.contains($0.convert(point, from: nil)) }) else { return }
         show(nil)
     }
 }

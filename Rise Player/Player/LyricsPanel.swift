@@ -18,19 +18,24 @@ final class LyricsPanel: NSViewController {
     /// What the lines were made for, as they are only made again for something else.
     private var made = ""
     private var hasPlace = false
-    /// Follows the song, and gives way to whoever scrolls.
-    private var way: Way!
+    /// Where the line that is sung stands, just under the heading.
+    private static let top: CGFloat = 30
     private let soft = CAGradientLayer()
     private var sized: AnyCancellable?
     private let window = NSView()
     private var link: CADisplayLink?
+    private var slow: Timer?
     private var isWatching = false
     /// The listener is looking for something, so the page stays where they put it.
     private var isBrowsing = false { didSet { resync.isHidden = !isBrowsing || lyrics.sheet?.isTimed != true } }
     private var browsing: DispatchWorkItem?
     private var follow: Set<AnyCancellable> = []
 
-    init(close: @escaping () -> Void) {
+    /// Under the small player there are only the lines.
+    private let isCompact: Bool
+
+    init(isCompact: Bool = false, close: @escaping () -> Void) {
+        self.isCompact = isCompact
         self.close = close
         super.init(nibName: nil, bundle: nil)
     }
@@ -41,7 +46,7 @@ final class LyricsPanel: NSViewController {
         view = NSView()
         let heading = label("Lyrics", 18, .semibold)
         style = IconButton("textformat.size", "Customise lyrics", side: 28, points: 13) { [weak self] in self?.customise() }
-        more = IconButton("ellipsis", "More", side: 28, points: 13) { [weak self] in if let self { NSMenu(PlaybackMenus.lyricsActions()).drop(from: more) } }
+        more = IconButton("ellipsis", "More", side: 28, points: 13) { [weak self] in if let self { NSMenu.brief(PlaybackMenus.lyricsActions()).drop(from: more) } }
         pin = IconButton("pin", "Pin to the side", side: 28, points: 12) { Settings.shared.set("Player.SidebarPinned", !Settings.shared.bool("Player.SidebarPinned")) }
         let hide = IconButton("xmark", "Close lyrics", side: 28, points: 12) { [weak self] in self?.close() }
         let buttons = stack(.horizontal, 2, [style, more, pin, hide])
@@ -61,18 +66,14 @@ final class LyricsPanel: NSViewController {
         scroll.fill(window)
         scroll.contentView.postsFrameChangedNotifications = true
         sized = NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: scroll.contentView).sink { [weak self] _ in MainActor.assumeIsolated { self?.fit() } }
-        way = Way(pull: 9, step: { [weak self] y in
-            guard let clip = self?.scroll.contentView else { return }
-            clip.setBoundsOrigin(NSPoint(x: 0, y: y))
-        }, done: { [weak self] _ in if let scroll = self?.scroll { scroll.reflectScrolledClipView(scroll.contentView) } })
-        way.near = 0.3
         view.add(heading, buttons, window, message, again, resync)
+        if isCompact { [heading, buttons].forEach { $0.isHidden = true } }
         message.maximumNumberOfLines = 0
         message.lineBreakMode = .byWordWrapping
         message.alignment = .center
         activate(heading.topAnchor.constraint(equalTo: view.topAnchor, constant: 4), heading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
                  buttons.centerYAnchor.constraint(equalTo: heading.centerYAnchor), buttons.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-                 window.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 6), window.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                 window.topAnchor.constraint(equalTo: isCompact ? view.topAnchor : heading.bottomAnchor, constant: 6), window.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                  window.trailingAnchor.constraint(equalTo: view.trailingAnchor), window.bottomAnchor.constraint(equalTo: view.bottomAnchor),
                  message.centerXAnchor.constraint(equalTo: view.centerXAnchor), message.centerYAnchor.constraint(equalTo: view.centerYAnchor),
                  message.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
@@ -91,7 +92,7 @@ final class LyricsPanel: NSViewController {
 
     private func showPin() {
         let isPinned = Settings.shared.bool("Player.SidebarPinned")
-        pin.set(isPinned ? "pin.fill" : "pin", isPinned ? "Unpin" : "Pin to the side")
+        pin.set(isPinned ? "pin.fill" : "pin", isPinned ? "Unpin from the side" : "Pin to the side")
         pin.isOn = isPinned
     }
 
@@ -106,12 +107,16 @@ final class LyricsPanel: NSViewController {
         link?.invalidate()
         link = view.displayLink(target: self, selector: #selector(step))
         link?.add(to: .main, forMode: .common)
+        // A window that is on no screen has no frames, and is still to be right once it is seen.
+        slow?.invalidate()
+        slow = .scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
     }
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
         link?.invalidate()
         link = nil
+        slow?.invalidate()
         if isWatching { isWatching = false; lyrics.leave() }
     }
 
@@ -172,7 +177,7 @@ final class LyricsPanel: NSViewController {
         hasPlace = false
         showEnding()
         // They open where the song is, without the way there.
-        if !isTimed { way.jump(to: 0) }
+        if !isTimed { scrollTo(0) }
         stepNow(animated: false)
     }
 
@@ -220,7 +225,7 @@ final class LyricsPanel: NSViewController {
         let width = scroll.contentView.bounds.width
         guard width > 0 else { return }
         let gap = lyrics.number("lineSpacing") * 2, room = width - 40
-        var y: CGFloat = 24
+        var y: CGFloat = Self.top
         for line in lines {
             let height = line.height(for: room)
             line.frame = NSRect(x: 20, y: y, width: room, height: height)
@@ -234,7 +239,7 @@ final class LyricsPanel: NSViewController {
             field.frame = NSRect(x: 20, y: y, width: room, height: height)
             y += height + (index % 2 == 1 ? 16 : 3)
         }
-        column.frame = NSRect(x: 0, y: 0, width: width, height: max(y + (lyrics.sheet?.isTimed == true ? scroll.bounds.height / 3 : 24), scroll.contentView.bounds.height))
+        column.frame = NSRect(x: 0, y: 0, width: width, height: max(y + 24, lyrics.sheet?.isTimed == true ? (lines.last?.frame.minY ?? 0) - Self.top + scroll.contentView.bounds.height : 0, scroll.contentView.bounds.height))
     }
 
     private var laidOut = NSSize.zero
@@ -271,7 +276,7 @@ final class LyricsPanel: NSViewController {
         if line != active {
             active = line
             let fades = lyrics.settings["fadeInactiveLines"] as? Bool ?? true
-            for (index, view) in lines.enumerated() { view.set(index == line ? .sung : index < line ? .past : .coming, fades: fades, animated: animated) }
+            for (index, view) in lines.enumerated() { view.set(index == line ? .sung : index < line ? .past : .coming, away: isBrowsing ? 0 : abs(index - max(line, 0)), fades: fades, animated: animated) }
             if !isBrowsing { go(to: line, animated: animated) }
             hasPlace = true
         }
@@ -279,8 +284,11 @@ final class LyricsPanel: NSViewController {
     }
 
     private func browse() {
-        way.stop()
-        isBrowsing = true
+        if !isBrowsing {
+            isBrowsing = true
+            // Whoever looks for a line is to be able to read them all.
+            lines.forEach { $0.look(away: 0, animated: true) }
+        }
         browsing?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.comeBack() } }
         browsing = work
@@ -290,16 +298,45 @@ final class LyricsPanel: NSViewController {
     @objc private func comeBack() {
         browsing?.cancel()
         isBrowsing = false
+        for (index, line) in lines.enumerated() { line.look(away: abs(index - max(active, 0)), animated: true) }
         go(to: active)
     }
 
     private func go(to line: Int, animated: Bool = true) {
-        let height = scroll.contentView.bounds.height, most = max(column.frame.height - height, 0)
         guard line < 0 || lines.indices.contains(line) else { return }
-        let to = line < 0 ? 0 : min(max(lines[line].frame.midY - height * 0.4, 0), most)
-        if !way.isMoving { way.set(scroll.contentView.bounds.minY) }
+        let clip = scroll.contentView, height = clip.bounds.height, was = clip.bounds.minY
+        let to = line < 0 ? 0 : min(max(lines[line].frame.minY - Self.top, 0), max(column.frame.height - height, 0))
+        guard abs(to - was) > 0.5 else { return }
+        scrollTo(to)
+        guard animated, Motion.isOn, view.window != nil else { return }
         // Far away it goes there at once, as the lines on the way could not be read.
-        way.go(to: to, in: view, animated: animated && abs(to - scroll.contentView.bounds.minY) < height * 2)
+        guard abs(to - was) < height * 1.5 else { return Motion.crossfade(window, seconds: 0.35) }
+        flow(from: to - was, line)
+    }
+
+    private func scrollTo(_ y: CGFloat) {
+        scroll.contentView.setBoundsOrigin(NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// The page is there already, and each line comes after it: first the one that is sung, and then the others one after another, like a wave
+    /// that goes down through them.
+    private func flow(from way: CGFloat, _ line: Int) {
+        let seen = scroll.contentView.bounds.insetBy(dx: 0, dy: -abs(way) - 40), now = CACurrentMediaTime()
+        for (index, view) in (lines as [NSView] + tail).enumerated() where view.frame.intersects(seen) {
+            guard let layer = view.layer else { continue }
+            let move = CASpringAnimation(keyPath: "transform.translation.y")
+            move.mass = 1
+            move.stiffness = 110
+            move.damping = 19
+            move.fromValue = (view.superview?.isFlipped ?? true) ? way : -way
+            move.toValue = 0
+            move.isAdditive = true
+            move.duration = move.settlingDuration
+            move.fillMode = .backwards
+            move.beginTime = layer.convertTime(now, from: nil) + Double(min(max(index - line, 0), 9)) * 0.04
+            layer.add(move, forKey: nil)
+        }
     }
 
     private func customise() {
@@ -405,6 +442,10 @@ private final class LyricsLine: NSView {
     override func layout() {
         super.layout()
         field.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        field.layer?.transform = scale(size)
+        CATransaction.commit()
     }
 
     private var colours: (bright: NSColor, dim: NSColor) {
@@ -419,14 +460,47 @@ private final class LyricsLine: NSView {
         field.attributedStringValue = NSAttributedString(string: text, attributes: style.merging([.foregroundColor: bright ? colours.bright : colours.dim]) { $1 })
     }
 
-    func set(_ state: State, fades: Bool, animated: Bool) {
+    func set(_ state: State, away: Int, fades: Bool, animated: Bool) {
         let isBright = state == .sung ? words.isEmpty : !fades
-        if animated, self.state != state, self.isBright != isBright { Motion.crossfade(field, seconds: 0.35) }
+        if animated, self.state != state, self.isBright != isBright { Motion.crossfade(field, seconds: 0.4) }
         self.state = state
+        self.fades = fades
         paint(bright: isBright)
-        let level: CGFloat = state == .past && fades ? 0.75 : 1
-        guard alphaValue != level else { return }
-        if animated { Motion.run(0.35, { animator().alphaValue = level }) } else { alphaValue = level }
+        look(away: away, animated: animated)
+    }
+
+    private var fades = true
+    private var size: CGFloat = 1
+
+    /// The one that is sung is a little larger than the others, and those further away are fainter.
+    func look(away: Int, animated: Bool) {
+        let level: CGFloat = !fades || state == .sung ? 1 : max(1 - 0.09 * CGFloat(away), 0.4)
+        let size: CGFloat = state == nil || state == .sung || !isTimed ? 1 : 0.94
+        let moves = animated && Motion.isOn && window != nil
+        if alphaValue != level { if moves { Motion.run(0.45, { animator().alphaValue = level }) } else { alphaValue = level } }
+        guard self.size != size else { return }
+        let was = field.layer?.presentation()?.transform ?? scale(self.size)
+        self.size = size
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        field.layer?.transform = scale(size)
+        CATransaction.commit()
+        guard moves else { return }
+        let grow = CASpringAnimation(keyPath: "transform")
+        grow.stiffness = 120
+        grow.damping = 17
+        grow.fromValue = was
+        grow.toValue = scale(size)
+        grow.duration = grow.settlingDuration
+        field.layer?.add(grow, forKey: "size")
+    }
+
+    /// From the side the words start at, which stays where it is.
+    private func scale(_ size: CGFloat) -> CATransform3D {
+        guard size != 1, let layer = field.layer else { return CATransform3DIdentity }
+        let side = (style[.paragraphStyle] as? NSParagraphStyle)?.alignment ?? .left
+        let x = bounds.width * ((side == .center ? 0.5 : side == .right ? 1 : 0) - layer.anchorPoint.x), y = bounds.height * (0.5 - layer.anchorPoint.y)
+        return CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), size, size, 1), -x, -y, 0)
     }
 
     /// Each word lights up over the time it is sung, or over a part of it when it is long.
@@ -453,7 +527,7 @@ private final class LyricsLine: NSView {
     override func resetCursorRects() { if isTimed { addCursorRect(bounds, cursor: .pointingHand) } }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        NSMenu([ActionItem("Jump to Line", "arrow.right.to.line") { [weak self] in self?.pressed() }.enabled(isTimed), .separator(),
-                ActionItem("Copy Line", "doc.on.doc") { [weak self] in self?.copy() }, ActionItem("Copy All Lyrics") { SongLyrics.shared.copy() }])
+        .brief([ActionItem("Jump to Line", "arrow.right.to.line") { [weak self] in self?.pressed() }.enabled(isTimed), .separator(),
+                ActionItem("Copy Line", Icon.copy) { [weak self] in self?.copy() }, ActionItem("Copy All Lyrics", Icon.copy) { SongLyrics.shared.copy() }])
     }
 }

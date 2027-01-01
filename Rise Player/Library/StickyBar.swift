@@ -42,8 +42,7 @@ final class HeroButtons: NSStackView {
 final class StickyBar: NSView {
     static let height: CGFloat = 98
     private let hero: HeroView
-    private let back = NSVisualEffectView()
-    private let line = FillView(.separatorColor)
+    private let back = SoftEdge()
     private let cover = CoverView()
     private let title = label("", 20, .bold)
     private let logo = NSImageView()
@@ -62,11 +61,11 @@ final class StickyBar: NSView {
         view.addSubview(behind, positioned: .below, relativeTo: scroll)
         let top = behind.topAnchor.constraint(equalTo: view.topAnchor)
         bar.behind = top
-        activate(top, behind.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), behind.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+        activate(top, behind.leadingAnchor.constraint(equalTo: view.leadingAnchor), behind.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                  behind.heightAnchor.constraint(equalToConstant: HeroBackdrop.height))
         view.add(bar)
-        activate(bar.topAnchor.constraint(equalTo: view.topAnchor), bar.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
-                 bar.trailingAnchor.constraint(equalTo: scroll.trailingAnchor), bar.heightAnchor.constraint(equalToConstant: height))
+        activate(bar.topAnchor.constraint(equalTo: view.topAnchor), bar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+                 bar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor), bar.heightAnchor.constraint(equalToConstant: height))
         return bar
     }
 
@@ -74,15 +73,12 @@ final class StickyBar: NSView {
         self.hero = hero
         self.scroll = scroll
         super.init(frame: .zero)
-        back.material = .headerView
-        back.blendingMode = .withinWindow
-        back.state = .followsWindowActiveState
         title.setAccessibilityRole(.init(rawValue: "AXHeading"))
         logo.imageScaling = .scaleProportionallyUpOrDown
         logo.setAccessibilityElement(false)
         for view in [title, logo] { words.addSubview(view) }
-        for view in [back, line, cover, words] { addSubview(view) }
-        for view in [back, line, cover, words] { view.alphaValue = 0 }
+        for view in [cover, words] as [NSView] { addSubview(view) }
+        for view in [cover, words] as [NSView] { view.alphaValue = 0 }
         isHidden = true
         hero.changed = { [weak self] in self?.mirror() }
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -99,8 +95,23 @@ final class StickyBar: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard isShown else { return nil }
         let hit = super.hitTest(point)
-        return hit === back || hit === line ? self : hit
+        return hit === self ? self : hit
     }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if let superview { back.lay(in: superview, under: self) }
+    }
+
+    /// Wider than the page, as it would be darker along the sides where there is nothing to blur.
+    private func edge(_ height: CGFloat) {
+        guard let superview else { return }
+        let tall = height + SoftEdge.reach, top = superview.isFlipped ? frame.minY : frame.maxY - tall
+        back.place(NSRect(x: -40, y: top, width: superview.bounds.width + 80, height: tall))
+    }
+
+    /// What the window takes on behind it.
+    var glaze: NSColor? { didSet { back.colour = glaze } }
 
     private func scrolled() {
         guard let scroll else { return }
@@ -140,9 +151,8 @@ final class StickyBar: NSView {
             Motion.glide(wanted ? words : hero.movable.name, from: name, scaled: true)
             for (button, was) in zip(each, were) { Motion.glide(button, from: was) }
         }
-        Motion.run(window == nil ? 0 : 0.2, {
-            for view in [back, line] as [NSView] { view.animator().alphaValue = wanted ? 1 : 0 }
-        }, then: { [weak self] in if self?.isShown == false { self?.isHidden = true } })
+        back.show(wanted, animated: window != nil)
+        Motion.run(window == nil ? 0 : 0.2, {}, then: { [weak self] in if self?.isShown == false { self?.isHidden = true } })
     }
 
     private func mirror() {
@@ -158,8 +168,7 @@ final class StickyBar: NSView {
 
     override func layout() {
         super.layout()
-        back.frame = bounds
-        line.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
+        edge(bounds.height)
         cover.frame = NSRect(x: 24, y: 55, width: 34, height: 34)
         let start: CGFloat = 70, room = bounds.width - start - 24
         var wanted = ceil(title.intrinsicContentSize.width) + 4

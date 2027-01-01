@@ -30,6 +30,7 @@ final class DevicePage: SongListPage {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+    override var findsIn: String? { device?.folder == nil ? nil : "Device" }
     private var device: Device? { Devices.shared.all.first { $0.id == id } }
 
     override func loadView() {
@@ -186,24 +187,24 @@ final class DevicePage: SongListPage {
     }
 
     private func menu() -> NSMenu? {
-        let row = table.clickedRow - 1
-        guard songs.indices.contains(row) else { return nil }
+        guard let row = index(table.clickedRow) else { return nil }
         let chosen = (selected.contains(row) ? selected : [row]).map { songs[$0] }
         let paths = chosen.compactMap(\.paths.first)
         var items: [NSMenuItem] = showing == .photos ? [ActionItem("Open", "photo") { paths.forEach { NSWorkspace.shared.open(URL(fileURLWithPath: $0)) } }] : [
-            ActionItem("Play", "play") { [weak self] in chosen.count == 1 ? self?.play(from: row) : Player.shared.play(paths) },
-            ActionItem("Add to Queue", "text.badge.plus") { Player.shared.enqueue(paths, next: false) }, ActionItem("Get Info", "info.circle") { InfoWindow.show(paths) },
+            ActionItem("Play", Icon.play) { [weak self] in chosen.count == 1 ? self?.play(from: row) : Player.shared.play(paths) },
+            ActionItem("Play Next", Icon.playNext) { Player.shared.enqueue(paths, next: true) },
+            submenu("Add To", Icon.addTo, Actions.addToMenu(paths)), .separator(), ActionItem("Get Info", Icon.info) { InfoWindow.show(paths) },
         ]
-        items += [.separator(), ActionItem("Copy to Mac…", "square.and.arrow.down") { [weak self] in self?.fetch(chosen) },
-                  ActionItem("Show in Finder", "folder") { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) }) }]
-        return NSMenu(items)
+        items += [.separator(), ActionItem("Copy to Mac…", Icon.toMac) { [weak self] in self?.fetch(chosen) },
+                  ActionItem("Show in Finder", Icon.finder) { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) }) }]
+        return .brief(items)
     }
 
     private var more: NSMenu {
         guard let device, let folder = device.folder else { return NSMenu() }
-        let rename = ActionItem("Rename…", "pencil") { Devices.shared.rename(device) }
+        let rename = ActionItem("Rename…", Icon.edit) { Devices.shared.rename(device) }
         rename.isEnabled = !device.isReadOnly
-        return NSMenu([rename, ActionItem("Show in Finder", "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: folder)) }])
+        return .brief([rename, ActionItem("Show in Finder", Icon.finder) { NSWorkspace.shared.open(URL(fileURLWithPath: folder)) }])
     }
 
     private func chooseFiles() {

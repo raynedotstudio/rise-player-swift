@@ -87,6 +87,27 @@ enum Motion {
         layer.add(animation, forKey: "bounce")
     }
 
+    /// Springs up to this size, or back, swinging past it twice, and stays like that.
+    static func spring(_ view: NSView, to size: CGFloat, seconds: Double = 0.6) {
+        guard let layer = view.layer else { return }
+        let key = "spring", was = layer.presentation()?.value(forKeyPath: "transform.scale.x") as? CGFloat ?? 1
+        guard isOn, view.window != nil else { return layer.removeAnimation(forKey: key) }
+        let across = (0.5 - layer.anchorPoint.x) * view.bounds.width, up = (0.5 - layer.anchorPoint.y) * view.bounds.height
+        let steps = 48, swings = 2.0, give = 6.0
+        let animation = CAKeyframeAnimation(keyPath: "transform")
+        animation.values = (0 ... steps).map { step -> CATransform3D in
+            let left = 1 - Double(step) / Double(steps)
+            let off = (exp(give * left) - 1) / (exp(give) - 1) * sin((2 * .pi * swings + .pi / 2) * left)
+            let now = size + (was - size) * CGFloat(off)
+            return CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(across, up, 0), now, now, 1), -across, -up, 0)
+        }
+        animation.isAdditive = true
+        animation.duration = seconds
+        animation.fillMode = .forwards
+        animation.isRemovedOnCompletion = size == 1
+        layer.add(animation, forKey: key)
+    }
+
     /// Shows or hides something, which others can count on at once through `isHidden` when it is shown.
     static func show(_ view: NSView, _ shown: Bool, seconds: Double = 0.15) {
         guard shown != (!view.isHidden && view.alphaValue == 1) else { return }
@@ -231,7 +252,7 @@ final class FlyingCover: NSView {
     init(_ image: NSImage?) {
         super.init(frame: .zero)
         wantsLayer = true
-        picture.contents = image
+        picture.contents = image?.drawn
         picture.contentsGravity = .resizeAspectFill
         picture.masksToBounds = true
         picture.cornerCurve = .continuous
@@ -264,21 +285,39 @@ final class FlyingCover: NSView {
         guard Motion.isOn, view.window != nil, image != nil, from.width > 4, let first = to(), first.width > 4 else { return then() }
         let flyer = FlyingCover(image)
         view.addSubview(flyer)
-        let were = hiding.map(\.alphaValue)
-        hiding.forEach { $0.alphaValue = 0 }
+        hide(hiding)
         flyer.place(from, first, corners: corners, 0)
         flyer.way = Way(pull: 17, step: { [weak flyer] way in
             guard let flyer, let end = to() else { return }
             flyer.place(from, end, corners: corners, way)
         }, done: { [weak flyer] _ in
-            guard let flyer, flyer.superview != nil else { return }
-            for (view, was) in zip(hiding, were) { view.alphaValue = was }
-            flyer.removeFromSuperview()
-            flyer.way = nil
+            // They come back also when the page it flew over has gone meanwhile.
+            unhide(hiding)
+            flyer?.removeFromSuperview()
+            flyer?.way = nil
             then()
         })
         flyer.way?.go(to: 1, in: view)
     }
 
     private var way: Way?
+
+    /// How many are on their way to or from a cover, and how much of it could be seen before the first of them. One may set out
+    /// while another is still in the air, and the cover is back once the last has landed.
+    private static var away: [ObjectIdentifier: (count: Int, was: CGFloat)] = [:]
+
+    private static func hide(_ views: [NSView]) {
+        for view in views {
+            let known = away[ObjectIdentifier(view)]
+            away[ObjectIdentifier(view)] = ((known?.count ?? 0) + 1, known?.was ?? view.alphaValue)
+            view.alphaValue = 0
+        }
+    }
+
+    private static func unhide(_ views: [NSView]) {
+        for view in views {
+            guard let known = away.removeValue(forKey: ObjectIdentifier(view)) else { continue }
+            if known.count > 1 { away[ObjectIdentifier(view)] = (known.count - 1, known.was) } else { view.alphaValue = known.was }
+        }
+    }
 }

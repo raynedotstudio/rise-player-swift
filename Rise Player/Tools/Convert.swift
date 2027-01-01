@@ -163,6 +163,7 @@ final class ConvertSheet: NSObject {
         slider.action = #selector(moved)
         slider.isContinuous = true
         slider.setAccessibilityLabel("Quality")
+        slider.toolTip = "Quality"
         deinterlace = CheckButton("Deinterlace", isOn: false) { _ in }
         marked = CheckButton("Add “-converted” to the filename", isOn: true) { _ in }
         listPlaces()

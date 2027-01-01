@@ -27,13 +27,13 @@ final class EditableList: NSView, SelfRuled, NSTableViewDataSource, NSTableViewD
     }
 
     /// Without `add` there is no +, and without `ordered` nothing can be dragged.
-    init(_ name: String, empty: String, height: CGFloat = 110, removeName: String = "Remove", extra: [NSView] = [],
+    init(_ name: String, empty: String, height: CGFloat = 110, removeName: String = "Remove the chosen one", extra: [NSView] = [],
          add: ((NSView) -> Void)? = nil, removed: @escaping ([String]) -> Void, ordered: (([String]) -> Void)? = nil) {
         self.empty = label(empty, 12, .regular, .secondaryLabelColor)
         self.removed = removed
         self.ordered = ordered
         weak var place: IconButton?
-        adds = add.map { add in IconButton("plus", "Add", side: 24, points: 11) { place.map(add) } }
+        adds = add.map { add in IconButton("plus", "Add to the list", side: 24, points: 11) { place.map(add) } }
         place = adds
         var act: () -> Void = {}
         removes = IconButton("minus", removeName, side: 24, points: 11) { act() }

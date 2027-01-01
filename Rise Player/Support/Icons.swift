@@ -1,0 +1,46 @@
+/// The symbol of each thing that can be done. The same action looks the same in every menu and on every button. Items that
+/// are ticked have none, as the tick says enough.
+enum Icon {
+    static let play = "play"
+    static let shuffle = "shuffle"
+    static let playNext = "text.line.first.and.arrowtriangle.forward"
+    static let playLast = "text.line.last.and.arrowtriangle.forward"
+    static let addTo = "text.badge.plus"
+    static let new = "plus"
+    static let playlist = "music.note.list"
+    static let favourite = "star"
+    static let unfavourite = "star.slash"
+    static let album = "square.stack"
+    static let artist = "music.microphone"
+
+    static let share = "square.and.arrow.up"
+    static let copy = "doc.on.doc"
+    static let paste = "doc.on.clipboard"
+    static let link = "link"
+    static let embed = "chevron.left.forwardslash.chevron.right"
+    static let export = "arrow.up.doc"
+    static let openIn = "arrow.up.forward.app"
+    static let store = "bag"
+
+    static let info = "info.circle"
+    static let finder = "folder"
+    static let convert = "arrow.triangle.2.circlepath"
+    static let edit = "pencil"
+    static let picture = "photo"
+    static let toMac = "square.and.arrow.down"
+    static let eject = "eject"
+    static let customise = "slider.horizontal.3"
+    static let search = "magnifyingglass"
+    static let more = "ellipsis.circle"
+
+    static let move = "arrow.up.arrow.down"
+    static let up = "arrow.up"
+    static let down = "arrow.down"
+    static let top = "arrow.up.to.line"
+    static let bottom = "arrow.down.to.line"
+
+    static let hide = "eye.slash"
+    static let forget = "clock.badge.xmark"
+    static let remove = "minus.circle"
+    static let trash = "trash"
+}

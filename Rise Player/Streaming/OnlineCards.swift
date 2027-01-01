@@ -45,34 +45,32 @@ enum Online {
         }
     }
 
-    static func menu(_ item: OnlineItem, in list: [OnlineItem] = []) -> NSMenu {
+    /// `onPage` is for the page about it, which has buttons for some of this.
+    static func menu(_ item: OnlineItem, in list: [OnlineItem] = [], onPage: Bool = false) -> NSMenu {
         // What may be offered, in the bits of the core's `RiseMediaAction`.
         let allowed = ((try? Core.call("streaming.menu", ["isRow": false, "kind": item.kind.rawValue, "provider": item.provider.rawValue]))
             .flatMap(Core.object) as? JSON)?["actions"] as? Int ?? 0
         let (play, queue, keep, details) = (1, 2, 4, 64)
-        let isPage = item.kind != .track && item.kind != .station && item.kind != .musicVideo
         var items: [NSMenuItem] = []
-        if isPage { items.append(ActionItem("Open", "arrow.forward.circle") { open(item) }) }
-        if allowed & play != 0 { items.append(ActionItem("Play", "play") { self.play(item, in: list) }) }
-        if allowed & queue != 0 {
-            items.append(ActionItem("Play Next", "text.line.first.and.arrowtriangle.forward") { withPaths(of: item) { Player.shared.enqueue($0, next: true) } })
-            items.append(ActionItem("Add to Queue", "text.badge.plus") { withPaths(of: item) { Player.shared.enqueue($0, next: false) } })
+        if allowed & play != 0, !onPage { items.append(ActionItem("Play", Icon.play) { self.play(item, in: list) }) }
+        if allowed & queue != 0 { items.append(ActionItem("Play Next", Icon.playNext) { withPaths(of: item) { Player.shared.enqueue($0, next: true) } }) }
+        if !onPage {
+            var places: [NSMenuItem] = allowed & queue == 0 ? [] : [ActionItem("Queue", Icon.playLast) { withPaths(of: item) { Player.shared.enqueue($0, next: false) } }, .separator()]
+            if allowed & keep != 0 {
+                places.append(ActionItem("New Playlist…", Icon.new) { withPaths(of: item) { Actions.newPlaylist($0) } })
+                places += Playlists.all().map { playlist in ActionItem(playlist.name, Icon.playlist) { withPaths(of: item) { Actions.add($0, to: playlist) } } }
+            }
+            items.append(submenu("Add To", Icon.addTo, places))
         }
-        if allowed & keep != 0 {
-            let playlists = Playlists.all().map { playlist in ActionItem(playlist.name, "music.note.list") { withPaths(of: item) { Actions.add($0, to: playlist) } } }
-            items.append(submenu("Add to Playlist", "music.note.list", [ActionItem("New Playlist…", "plus") { withPaths(of: item) { Actions.newPlaylist($0) } }]
-                + (playlists.isEmpty ? [] : [.separator()] + playlists)))
-        }
+        items.append(.separator())
         if allowed & details != 0, !item.subtitle.isEmpty, item.kind == .track || item.kind == .album {
-            items.append(.separator())
-            if item.kind == .track, let link = item.externalUrl { items.append(ActionItem("Go to Album", "square.stack") { openAlbum(of: link) }) }
-            items.append(ActionItem("Go to Artist", "music.microphone") {
+            if item.kind == .track, let link = item.externalUrl { items.append(ActionItem("Go to Album", Icon.album) { openAlbum(of: link) }) }
+            items.append(ActionItem("Go to Artist", Icon.artist) {
                 RootViewController.current?.go(.custom(OnlineArtistPage.page(OnlineArtist(provider: item.provider, id: "", name: item.subtitle))))
             })
         }
-        items.append(.separator())
-        items += OnlineLinks.items(title: item.title, artist: item.kind == .artist ? item.title : item.subtitle, kind: item.kind, path: item.externalUrl, service: item.provider)
-        return NSMenu(items)
+        let links = OnlineLinks.items(title: item.title, artist: item.kind == .artist ? item.title : item.subtitle, kind: item.kind, path: item.externalUrl, service: item.provider)
+        return .brief(items + [.separator(), submenu("Share", Icon.share, links.share)] + links.open)
     }
 
     /// Opens the page of the album a song is on.
@@ -120,27 +118,28 @@ extension GridItem {
 enum OnlineLinks {
     static let services = [("appleMusic", "Apple Music"), ("spotify", "Spotify"), ("youTubeMusic", "YouTube Music"), ("deezer", "Deezer")]
 
-    static func items(title: String, artist: String, kind: OnlineItem.Kind, path: String?, service: Service?) -> [NSMenuItem] {
-        var items: [NSMenuItem] = []
+    /// What is for sending it to somebody, and where else it can be opened.
+    static func items(title: String, artist: String, kind: OnlineItem.Kind, path: String?, service: Service?) -> (share: [NSMenuItem], open: [NSMenuItem]) {
+        var share: [NSMenuItem] = [], places: [NSMenuItem] = []
         let link = path.flatMap { (try? Core.call("media.publicLink", ["path": $0])).flatMap(Core.object) as? String ?? ($0.hasPrefix("https://") ? $0 : nil) }
         if let link, let service {
-            items.append(ActionItem("Open in \(service.name)", "arrow.up.forward.app") { open(link, in: service) })
+            places.append(ActionItem("Open in \(service.name)", Icon.openIn) { open(link, in: service) }.logo(service.rawValue))
         }
-        if let link { items.append(ActionItem("Copy Link", "link") { copy(link, "Link copied") }) }
+        if let link { share.append(ActionItem("Copy Link", Icon.link) { copy(link, "Link copied") }) }
         if let path, let link, Service(path: link) == .appleMusic, kind != .artist, kind != .concert {
-            items.append(ActionItem("Copy Embed Code", "chevron.left.forwardslash.chevron.right") { copyEmbed(path) })
+            share.append(ActionItem("Copy Embed Code", Icon.embed) { copyEmbed(path) })
         }
         // A service has pages for these only.
         let libraryKind: String? = switch kind { case .track: "songs"; case .album: "albums"; case .artist: "artists"; case .musicVideo: "videos"; default: nil }
         if let libraryKind {
-            items.append(submenu("Share Link", "square.and.arrow.up", services.map { id, name in
-                ActionItem(name) { share(service: id, kind: libraryKind, title: title, artist: artist, path: path) }
-            }))
+            share += [.separator()] + services.map { id, name in
+                ActionItem("\(name) Link…") { self.share(service: id, kind: libraryKind, title: title, artist: artist, path: path) }.logo(id)
+            }
         }
         if let path, (try? Core.call("itunes.songOf", ["path": path])).flatMap(Core.object) != nil {
-            items.append(ActionItem("Show in iTunes Store", "bag") { openStore(path) })
+            places.append(ActionItem("Show in iTunes Store", Icon.store) { openStore(path) })
         }
-        return items
+        return (share, places)
     }
 
     static func copy(_ text: String, _ words: String) {
@@ -198,15 +197,15 @@ enum OnlineLinks {
     }
 
     /// For songs, albums and artists of the library, wherever their menu is opened.
-    static func items(for entries: [Entry]) -> [NSMenuItem] {
-        guard entries.count == 1, let entry = entries.first else { return [] }
+    static func items(for entries: [Entry]) -> (share: [NSMenuItem], open: [NSMenuItem]) {
+        guard entries.count == 1, let entry = entries.first else { return ([], []) }
         let all = entry.paths + (entry.elsewhere ?? [])
         let isAlbum = entry.trackNumber == 0 && entry.trackCount > 0
         let kind: OnlineItem.Kind = entry.isVideo ? .musicVideo : isAlbum ? .album : .track
         // A single song tells its own page. The songs of an album only tell theirs.
         let path = isAlbum ? nil : all.first { Service(path: $0) != nil }
         // Without a service or a name there is nothing to look for.
-        guard path != nil || (Streaming.isOn && !entry.title.isEmpty && !entry.artist.isEmpty) else { return [] }
+        guard path != nil || (Streaming.isOn && !entry.title.isEmpty && !entry.artist.isEmpty) else { return ([], []) }
         return items(title: entry.title, artist: entry.artist, kind: kind, path: path, service: path.flatMap(Service.init(path:)))
     }
 }

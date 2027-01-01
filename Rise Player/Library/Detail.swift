@@ -9,6 +9,7 @@ final class AlbumPage: HeroPage {
     private var isInLibrary = true
     private var asked: String?
     private var info: NSButton!
+    override var findsIn: String? { "Album" }
 
     init(_ album: Entry) {
         self.album = album
@@ -27,12 +28,12 @@ final class AlbumPage: HeroPage {
         let more = moreButton { [weak self] in
             guard let self else { return nil }
             let album = album
-            return Actions.menu([album], play: { Actions.play([album]) })
+            return Actions.menu([album], play: { Actions.play([album]) }, in: .page)
         }
         var share: NSButton!
         share = commandButton("Share", "square.and.arrow.up") { [weak self] in
             guard let album = self?.album else { return }
-            NSMenu(OnlineLinks.services.map { id, title in ActionItem(title) { OnlineLinks.share(service: id, kind: "albums", title: album.title, artist: album.artist, path: nil) } }).drop(from: share)
+            NSMenu(OnlineLinks.services.map { id, title in ActionItem(title) { OnlineLinks.share(service: id, kind: "albums", title: album.title, artist: album.artist, path: nil) }.logo(id) }).drop(from: share)
         }
         share.isHidden = !Streaming.isOn
         hero = HeroView(round: false, symbol: "square.stack", buttons: buttons(extra: [share, info, more])) { [weak self] in
@@ -141,6 +142,7 @@ final class PlaylistPage: HeroPage {
     private var turn = 0
     override var tintSetting: String { "Look.PlaylistTint" }
     override var canArrange: Bool { true }
+    override var findsIn: String? { "Playlist" }
     override var canRemove: Bool { true }
     override var paths: [String] { files }
     /// Changes are written one after the other, off the main thread, as every one writes the file anew.
@@ -154,7 +156,7 @@ final class PlaylistPage: HeroPage {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let more = moreButton { [weak self] in (self?.playlist).map { Actions.menu(for: $0) } }
+        let more = moreButton { [weak self] in (self?.playlist).map { Actions.menu(for: $0, in: .page) } }
         hero = HeroView(round: false, symbol: "music.note.list", buttons: buttons(extra: [more]))
         header("Tracks")
         super.loadView()
@@ -243,13 +245,14 @@ final class PlaylistPage: HeroPage {
         Actions.undoable("Move Songs", back: { [back] in Self.write { try Playlists.arrange(back, of: playlist) } }, again: move)
     }
 
-    override func extraMenu(_ indexes: [Int]) -> [NSMenuItem] {
+    override func rowActions(_ indexes: [Int]) -> (arrange: [NSMenuItem], remove: NSMenuItem?) {
         let sorted = indexes.sorted()
-        guard let first = sorted.first, let last = sorted.last else { return [] }
-        let up = ActionItem("Move Up", "arrow.up") { [weak self] in self?.arrange(sorted, before: first - 1) }
-        up.isEnabled = first > 0
-        let down = ActionItem("Move Down", "arrow.down") { [weak self] in self?.arrange(sorted, before: last + 2) }
-        down.isEnabled = last < files.count - 1
-        return [.separator(), up, down, ActionItem("Remove from Playlist", "minus.circle") { [weak self] in self?.remove(sorted) }]
+        guard let first = sorted.first, let last = sorted.last else { return ([], nil) }
+        let up = ActionItem("Move Up", Icon.up) { [weak self] in self?.arrange(sorted, before: first - 1) }
+        // Among those that are found, neither would show where they go.
+        up.isEnabled = first > 0 && wanted.isEmpty
+        let down = ActionItem("Move Down", Icon.down) { [weak self] in self?.arrange(sorted, before: last + 2) }
+        down.isEnabled = last < files.count - 1 && wanted.isEmpty
+        return ([up, down], ActionItem("Remove from Playlist", Icon.remove) { [weak self] in self?.remove(sorted) })
     }
 }

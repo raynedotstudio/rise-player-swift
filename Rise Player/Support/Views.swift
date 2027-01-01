@@ -53,6 +53,8 @@ func label(_ text: String = "", _ size: CGFloat = 13, _ weight: NSFont.Weight = 
     field.font = Typeface.font(size, weight)
     field.textColor = colour
     field.lineBreakMode = .byTruncatingTail
+    // What is cut off is shown whole under the pointer.
+    field.allowsExpansionToolTips = true
     field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     return field
 }
@@ -119,7 +121,9 @@ final class GradientView: NSView {
 /// A picture that fills its frame, with a symbol while there is none.
 final class CoverView: NSView {
     private let picture = CALayer()
-    private let placeholder = NSImageView()
+    /// Only there while there is no picture, as each has a drawing of its own.
+    private var placeholder: NSImageView?
+    private var waiting: DispatchWorkItem?
     private var task: Task<Void, Never>?
     /// It comes in with a fade when it had to be read first.
     private func arrive(_ found: NSImage?) {
@@ -135,13 +139,15 @@ final class CoverView: NSView {
     /// Null follows the setting for covers.
     var corners: CGFloat? { didSet { needsLayout = true } }
     var isRound = false { didSet { needsLayout = true } }
+    /// How large it is shown, which is how large it is read.
+    var pictureSize = Artwork.Size.card
     var image: NSImage? {
         didSet {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            picture.contents = image
+            picture.contents = image?.drawn
             CATransaction.commit()
-            placeholder.isHidden = image != nil
+            hold()
             imageChanged()
         }
     }
@@ -154,18 +160,42 @@ final class CoverView: NSView {
         picture.contentsGravity = .resizeAspectFill
         picture.masksToBounds = true
         layer?.addSublayer(picture)
-        placeholder.contentTintColor = .tertiaryLabelColor
-        placeholder.imageScaling = .scaleProportionallyUpOrDown
         self.symbol = name
-        placeholder.image = RisePlayer.symbol(name, 40)
-        add(placeholder)
-        activate(placeholder.centerXAnchor.constraint(equalTo: centerXAnchor), placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
-                 placeholder.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.38), placeholder.heightAnchor.constraint(equalTo: heightAnchor, multiplier: 0.38))
+        hold()
     }
+
+    /// Something in place of the picture. One that is on its way mostly comes before this would be seen.
+    private func hold() {
+        waiting?.cancel()
+        waiting = nil
+        guard image == nil, !isResting else {
+            placeholder?.removeFromSuperview()
+            placeholder = nil
+            return
+        }
+        guard placeholder == nil else { return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.place() } }
+        waiting = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    private func place() {
+        guard image == nil, placeholder == nil, !isResting else { return }
+        let made = NSImageView(image: RisePlayer.symbol(symbol, 40))
+        made.contentTintColor = .tertiaryLabelColor
+        made.imageScaling = .scaleProportionallyUpOrDown
+        made.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(made, positioned: .below, relativeTo: nil)
+        activate(made.centerXAnchor.constraint(equalTo: centerXAnchor), made.centerYAnchor.constraint(equalTo: centerYAnchor),
+                 made.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.38), made.heightAnchor.constraint(equalTo: heightAnchor, multiplier: 0.38))
+        placeholder = made
+    }
+
+    private var isResting = false
 
     required init?(coder: NSCoder) { fatalError() }
 
-    var symbol = "" { didSet { if symbol != oldValue { placeholder.image = RisePlayer.symbol(symbol, 40) } } }
+    var symbol = "" { didSet { if symbol != oldValue { placeholder?.image = RisePlayer.symbol(symbol, 40) } } }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() { layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor }
 
@@ -179,33 +209,48 @@ final class CoverView: NSView {
         CATransaction.commit()
     }
 
+    /// One that waits to be used again keeps no picture.
+    func rest() {
+        task?.cancel()
+        (task, path) = (nil, nil)
+        isResting = true
+        image = nil
+    }
+
     /// Shows what a card has, which can be a picture of its own or several covers.
     func show(_ item: GridItem) {
         guard item.picture != nil || !item.collage.isEmpty else { return show(item.art) }
+        isResting = false
         // What it has is no file's, so the next file is another whatever it is.
         path = "\0"
         task?.cancel()
-        image = Artwork.shared.ready(item)
+        image = Artwork.shared.ready(item, pictureSize)
         guard image == nil else { return task = nil }
-        task = Task { [weak self] in
-            let found = await Artwork.shared.picture(for: item)
+        task = Task { [weak self, pictureSize] in
+            let found = await Artwork.shared.picture(for: item, pictureSize)
             guard !Task.isCancelled else { return }
             self?.arrive(found)
         }
     }
 
     /// Shows the cover of a file, once it is read.
-    func show(_ path: String?, large: Bool = false) {
+    func show(_ path: String?) {
+        let size = pictureSize, large = size == .large
+        if isResting {
+            isResting = false
+            hold()
+        }
         guard path != self.path || (image == nil && task == nil) else { return }
         self.path = path
         task?.cancel()
         task = nil
-        let ready = path.flatMap { Artwork.shared.ready($0, large: large) }
+        let ready = path.flatMap { Artwork.shared.ready($0, size) }
         // The cover of the last song stays until that of the next is read, rather than leave a hole between the two.
-        if ready != nil || path == nil || !large || window == nil || image == nil { image = ready }
+        // Until a large one is read, the small one that is at hand does.
+        if ready != nil || path == nil || !large || window == nil || image == nil { image = ready ?? (large ? path.flatMap { Artwork.shared.ready($0, .card) } : nil) }
         guard let path, ready == nil else { return }
         task = Task { [weak self] in
-            let found = await Artwork.shared.picture(for: path, large: large)
+            let found = await Artwork.shared.picture(for: path, size)
             guard !Task.isCancelled, self?.path == path else { return }
             // Asked again it may have one, as a stream says what it looks like once it plays.
             self?.task = nil
@@ -258,8 +303,20 @@ class IconButton: NSButton {
             self.name = name
             image = symbol(name, points, .medium)
         }
-        toolTip = help
+        self.help = help
+        dress()
         setAccessibilityLabel(help)
+    }
+
+    private var help = ""
+    /// What a press does now, where that is more than what the button is called.
+    var hint: String? { didSet { dress() } }
+    /// The command it runs, whose key is shown after the words.
+    var command: String? { didSet { dress() } }
+
+    private func dress() {
+        let words = hint ?? help, tip = command.map { Shortcuts.tip(words, $0) } ?? words
+        if toolTip != tip { toolTip = tip }
     }
 
     @objc func pressed() {
@@ -280,7 +337,8 @@ class IconButton: NSButton {
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { hovered = true }
+    /// The key may have been changed since.
+    override func mouseEntered(with event: NSEvent) { hovered = true; dress() }
     override func mouseExited(with event: NSEvent) { hovered = false }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -293,9 +351,11 @@ class IconButton: NSButton {
     }
 }
 
-/// The round accent button that plays and pauses.
+/// The round accent button that plays and pauses. It springs up under the pointer.
 final class PlayButton: NSButton {
     private let points: CGFloat
+    private static let raised: CGFloat = 1.12
+    private(set) var isRaised = false
     private var follow: Set<AnyCancellable> = []
 
     init(side: CGFloat, points: CGFloat) {
@@ -317,6 +377,29 @@ final class PlayButton: NSButton {
         Motion.bounce(self, to: 0.92)
         Player.shared.togglePause()
     }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        // The small player is used from other apps too.
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, window is PopOutPanel ? .activeAlways : .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { raise(isEnabled) }
+    override func mouseExited(with event: NSEvent) { raise(false) }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); layer?.removeAnimation(forKey: "spring"); isRaised = false }
+
+    private func raise(_ up: Bool) {
+        guard isRaised != up else { return }
+        isRaised = up
+        Motion.spring(self, to: up ? Self.raised : 1)
+    }
+
+    /// As sharp at its largest as it is otherwise.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if let window { layer?.contentsScale = window.backingScaleFactor * Self.raised }
+    }
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
@@ -324,8 +407,8 @@ final class PlayButton: NSButton {
     private func show(_ playing: Bool) {
         if image != nil { Motion.crossfade(self, seconds: 0.18) }
         image = symbol(playing ? "pause.fill" : "play.fill", points, .semibold)
-        toolTip = playing ? "Pause" : "Play"
-        setAccessibilityLabel(toolTip)
+        setAccessibilityLabel(playing ? "Pause" : "Play")
+        toolTip = Shortcuts.tip(playing ? "Pause" : "Play", "playPause")
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -362,6 +445,21 @@ final class ActionButton: NSButton {
     }
 
     @objc private func pressed() { handler() }
+
+    /// One with a picture alone says in a tooltip what it is called.
+    override func setAccessibilityLabel(_ name: String?) {
+        super.setAccessibilityLabel(name)
+        if title.trimmingCharacters(in: .whitespaces).isEmpty { toolTip = name }
+    }
+
+    /// And so does one that lost its words for want of room.
+    override var imagePosition: NSControl.ImagePosition {
+        didSet {
+            let words = title.trimmingCharacters(in: .whitespaces)
+            guard !words.isEmpty, imagePosition != oldValue else { return }
+            if imagePosition == .imageOnly { toolTip = toolTip ?? words } else if toolTip == words { toolTip = nil }
+        }
+    }
 }
 
 /// A menu item that runs a closure.
@@ -376,7 +474,23 @@ final class ActionItem: NSMenuItem, NSMenuItemValidation {
         super.init(title: title, action: #selector(pressed), keyEquivalent: "")
         target = self
         state = on ? .on : .off
-        if let name { image = symbol(name, 13) }
+        symbolName = name
+    }
+
+    private var symbolName: String?
+    /// Made when its menu is opened, as most never are.
+    override var image: NSImage? {
+        get {
+            if let name = symbolName {
+                symbolName = nil
+                super.image = symbol(name, 13)
+            }
+            return super.image
+        }
+        set {
+            symbolName = nil
+            super.image = newValue
+        }
     }
 
     required init(coder: NSCoder) { fatalError() }
@@ -400,23 +514,90 @@ extension NSMenu {
         items.forEach(addItem)
     }
 
+    /// A menu that opens where it is asked for, rather than from the menu bar: only what can be done now, and without keys.
+    static func brief(_ items: [NSMenuItem]) -> NSMenu { NSMenu(trimmed(items)) }
+
+    private static func trimmed(_ items: [NSMenuItem]) -> [NSMenuItem] {
+        var left: [NSMenuItem] = []
+        for item in items {
+            if item.isSeparatorItem {
+                if left.last?.isSeparatorItem == false { left.append(item) }
+                continue
+            }
+            // Words that say how things are have nothing to do, and stay.
+            guard item.isEnabled || (item.action == nil && item.submenu == nil) else { continue }
+            item.keyEquivalent = ""
+            // One with a delegate fills itself.
+            if let below = item.submenu, below.delegate == nil {
+                let all = below.items
+                below.removeAllItems()
+                let rest = trimmed(all)
+                if rest.isEmpty { continue }
+                rest.forEach(below.addItem)
+            }
+            left.append(item)
+        }
+        if left.last?.isSeparatorItem == true { left.removeLast() }
+        return left
+    }
+
     func drop(from view: NSView, above: Bool = false) {
         popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped == above ? 0 : view.bounds.height + (view.isFlipped ? 4 : 0)), in: view)
     }
 }
 
+final class SubmenuItem: NSMenuItem {
+    fileprivate var symbolName: String?
+    override var image: NSImage? {
+        get {
+            if let name = symbolName {
+                symbolName = nil
+                super.image = symbol(name, 13)
+            }
+            return super.image
+        }
+        set {
+            symbolName = nil
+            super.image = newValue
+        }
+    }
+}
+
+/// A menu that is long to make, and is only made once it is opened.
+final class LaterMenu: NSMenu, NSMenuDelegate {
+    private let make: () -> [NSMenuItem]
+    init(_ make: @escaping () -> [NSMenuItem]) {
+        self.make = make
+        super.init(title: "")
+        autoenablesItems = false
+        delegate = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        removeAllItems()
+        make().forEach(addItem)
+    }
+    /// It has no keys of its own, and would be made to look for them each time one is pressed.
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>) -> Bool { false }
+}
+
+@MainActor
 func submenu(_ title: String, _ name: String? = nil, _ items: [NSMenuItem]) -> NSMenuItem {
-    let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-    if let name { item.image = symbol(name, 13) }
+    let item = SubmenuItem(title: title, action: nil, keyEquivalent: "")
+    item.symbolName = name
     item.submenu = NSMenu(items)
     return item
 }
 
 /// What a page says when it has nothing to show.
 final class EmptyView: NSView {
-    init(_ name: String, _ title: String, _ message: String, button: NSButton? = nil) {
+    convenience init(_ name: String, _ title: String, _ message: String, button: NSButton? = nil) {
+        self.init(symbol(name, 52, .light), title, message, button: button)
+    }
+
+    init(_ image: NSImage, _ title: String, _ message: String, button: NSButton? = nil) {
         super.init(frame: .zero)
-        let picture = NSImageView(image: symbol(name, 52, .light))
+        let picture = NSImageView(image: image)
         picture.contentTintColor = .tertiaryLabelColor
         let words = label(message, 13, .regular, .secondaryLabelColor)
         words.maximumNumberOfLines = 3

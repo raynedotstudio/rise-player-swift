@@ -22,8 +22,8 @@ enum ToolsPart {
         Commands.add("openPluginsFolder", "Open Plugins Folder", "folder") { Plugins.openFolder() }
         Commands.add("installExtension", "Install Extension…", "puzzlepiece.extension") { Extensions.shared.choose() }
 
-        SettingsExtras.add(to: .extensions, title: "Extensions") { ExtensionsView() }
-        SettingsExtras.add(to: .extensions, title: "mpv plugins") { PluginsView() }
+        SettingsExtras.add(to: .components, title: "Extensions") { ExtensionsView() }
+        SettingsExtras.add(to: .components, title: "mpv plugins") { PluginsView() }
 
         FinderServices.start()
         DiscControls.shared.start()
@@ -38,11 +38,14 @@ enum ToolsPart {
             (Places.devices + Places.discs).map { page in ActionItem(page.title) { RootViewController.current?.go(.custom(page)) } }
         }
         Menus.add(to: .file) { Extensions.shared.menu }
-        Menus.addForEntries { entries in
-            let paths = entries.flatMap(\.paths).filter { !$0.contains("://") }
-            guard !paths.isEmpty else { return [] }
-            return [ActionItem("Get Info", "info.circle") { InfoWindow.show(paths) },
-                    ActionItem("Convert…", "arrow.triangle.2.circlepath") { Convert.ask(paths) }]
+        let files = { (entries: [Entry]) in entries.flatMap(\.paths).filter { !$0.contains("://") } }
+        Menus.addForEntries(.main) { entries in
+            let paths = files(entries)
+            return paths.isEmpty ? [] : [ActionItem("Get Info", Icon.info) { InfoWindow.show(paths) }]
+        }
+        Menus.addForEntries(.more) { entries in
+            let paths = files(entries)
+            return paths.isEmpty ? [] : [ActionItem("Convert…", Icon.convert) { Convert.ask(paths) }]
         }
     }
 

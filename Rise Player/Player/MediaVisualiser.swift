@@ -79,8 +79,8 @@ final class MediaVisualiser: NSView {
         if coverOf != now.path {
             coverOf = now.path
             Task {
-                let image = await Artwork.shared.picture(for: now.path, large: true)
-                if coverOf == now.path { backdrop.contents = image }
+                let image = await Artwork.shared.picture(for: now.path, .large)
+                if coverOf == now.path { backdrop.contents = image?.drawn }
             }
         }
         // The photos go on from one song to the next by the same artists.
@@ -136,14 +136,14 @@ final class MediaVisualiser: NSView {
         at = (at + 1) % pictures.count
         let wanted = pictures[at], turn = turn
         Task {
-            let image = wanted.hasPrefix("/") ? await Task.detached { NSImage(contentsOfFile: wanted) }.value : await Artwork.shared.picture(for: wanted, large: true)
+            let image = wanted.hasPrefix("/") ? await Task.detached { NSImage.shared(file: wanted, atMost: 1920) }.value : await Artwork.shared.picture(for: wanted, .large)
             guard turn == self.turn else { return }
             guard let image else {
                 pictures.removeAll { $0 == wanted }
                 return showNext()
             }
             let back = 1 - front, photo = photos[back]
-            photo.contents = image
+            photo.contents = image.drawn
             // The newer one is on top, so that nothing shines through the two of them.
             photo.zPosition = 1
             photos[front].zPosition = 0

@@ -32,51 +32,76 @@ extension Actions {
     static func addToMenu(_ paths: [String], name: String? = nil) -> [NSMenuItem] {
         let playlists = Playlists.all().filter { !Playlists.isFavourites($0) }
         let canKeep = (try? Core.call("media.canKeep", ["paths": paths])).flatMap(Core.object) as? Bool ?? true
-        var items: [NSMenuItem] = [ActionItem("Queue", "text.badge.plus") { Player.shared.enqueue(paths, next: false) }]
+        var items: [NSMenuItem] = [ActionItem("Queue", Icon.playLast) { Player.shared.enqueue(paths, next: false) }]
         if canKeep {
-            items += [.separator(), ActionItem("New Playlist…", "plus") { newPlaylist(paths, name: name) }]
-                + playlists.map { playlist in ActionItem(playlist.name, "music.note.list") { add(paths, to: playlist) } }
+            items += [.separator(), ActionItem("New Playlist…", Icon.new) { newPlaylist(paths, name: name) }]
+                + playlists.map { playlist in ActionItem(playlist.name, Icon.playlist) { add(paths, to: playlist) } }
         }
         items.first?.isEnabled = !paths.isEmpty
         return items
     }
 
-    /// What can be done with some songs, an album or an artist.
-    static func menu(_ entries: [Entry], play: @escaping () -> Void, extra: [NSMenuItem] = [], recent: Bool = false) -> NSMenu {
+    /// Where a menu is opened, which has some of it at hand already: a page its big buttons, and the bar the song that plays.
+    enum MenuPlace { case list, page, bar }
+
+    /// What can be done with some songs, an album or an artist: the usual first, and the rest under More. `remove` takes them out
+    /// of where they are shown, and `arrange` moves them there.
+    static func menu(_ entries: [Entry], play: @escaping () -> Void, in place: MenuPlace = .list, arrange: [NSMenuItem] = [], remove: NSMenuItem? = nil, recent: Bool = false) -> NSMenu {
         let paths = entries.flatMap(\.paths)
         let one = entries.count == 1 ? entries.first : nil
-        let isPerson = one?.isPerson ?? false
-        var items: [NSMenuItem] = [ActionItem("Play", "play", handler: play)]
-        if let one, let elsewhere = one.elsewhere, !elsewhere.isEmpty { items.append(submenu("Play From", "arrow.triangle.branch", playFrom(one, elsewhere))) }
-        if paths.count > 1 { items.append(ActionItem("Shuffle", "shuffle") { Player.shared.play(paths, shuffled: true) }) }
-        items += [
-            .separator(),
-            ActionItem("Play Next", "text.line.first.and.arrowtriangle.forward") { Player.shared.enqueue(paths, next: true) },
-            submenu("Add To", "plus", addToMenu(paths, name: one.map(\.title))),
-        ]
-        items += favouriteItems(entries)
-        items += shareItems(entries)
-        if let one, !one.isVideo, !isPerson {
-            items.append(.separator())
-            if !one.album.isEmpty, !one.isAlbum { items.append(ActionItem("Go to Album", "square.stack") { openAlbum(of: one) }) }
-            let artists = (Library.shared.recent()?.artists(of: one) ?? []).filter { !$0.isEmpty }
-            if artists.count == 1, let artist = artists.first {
-                items.append(ActionItem("Go to Artist", "music.microphone") { openArtist(artist) })
-            } else if !artists.isEmpty {
-                items.append(submenu("Go to Artist", "music.microphone", artists.prefix(12).map { artist in ActionItem(artist) { openArtist(artist) } }))
-            }
+        var items: [NSMenuItem] = []
+        if place == .list {
+            items.append(ActionItem("Play", Icon.play, handler: play))
+            if paths.count > 1 { items.append(ActionItem("Shuffle", Icon.shuffle) { Player.shared.play(paths, shuffled: true) }) }
         }
-        items += extra
+        if place != .bar { items.append(ActionItem("Play Next", Icon.playNext) { Player.shared.enqueue(paths, next: true) }) }
+        if place != .page { items.append(submenu("Add To", Icon.addTo, addToMenu(paths, name: one.map(\.title)))) }
+        items += favouriteItems(entries) + [.separator()]
+        if let one { items += goingItems(one) + [.separator()] }
+        items.append(submenu("Share", Icon.share, shareItems(entries)))
+        items += Menus.items(.main, for: entries)
+
+        let here = remove ?? (recent ? ActionItem("Remove from Recently Played", Icon.forget) { paths.forEach { Settings.shared.forgetRecent($0) } } : nil)
+        let files = paths.filter { Core.source(of: $0).actions & CanDo.delete != 0 }
+        let trash = files.isEmpty ? [] : [ActionItem("Move to Trash…", Icon.trash) { self.trash(files) }]
+        // What takes them from here is what is meant here, and the files are further away.
+        items.append(submenu("More", Icon.more, moreItems(entries, arrange) + (here == nil ? [] : [.separator()] + trash)))
+        items += [.separator()] + (here.map { [$0] } ?? trash)
+        return .brief(items)
+    }
+
+    private static func goingItems(_ one: Entry) -> [NSMenuItem] {
+        guard !one.isVideo, !one.isPerson else { return [] }
+        var items: [NSMenuItem] = []
+        if !one.album.isEmpty, !one.isAlbum { items.append(ActionItem("Go to Album", Icon.album) { openAlbum(of: one) }) }
+        let artists = (Library.shared.recent()?.artists(of: one) ?? []).filter { !$0.isEmpty }
+        if artists.count == 1, let artist = artists.first {
+            items.append(ActionItem("Go to Artist", Icon.artist) { openArtist(artist) })
+        } else if !artists.isEmpty {
+            items.append(submenu("Go to Artist", Icon.artist, artists.prefix(12).map { artist in ActionItem(artist) { openArtist(artist) } }))
+        }
+        return items
+    }
+
+    private static func moreItems(_ entries: [Entry], _ arrange: [NSMenuItem]) -> [NSMenuItem] {
+        let paths = entries.flatMap(\.paths)
+        var items: [NSMenuItem] = []
         let files = paths.filter { Core.source(of: $0).actions & CanDo.showInFolder != 0 }
-        if !files.isEmpty {
-            items += [.separator(), ActionItem("Show in Finder", "folder") {
+        if let first = files.first {
+            items.append(ActionItem("Show in Finder", Icon.finder) {
                 NSWorkspace.shared.activateFileViewerSelecting(files.prefix(50).map { URL(fileURLWithPath: $0) })
-            }]
-            if let first = files.first, files.count <= 20 { items.append(submenu("Open With", "arrow.up.forward.app", openWith(files, first))) }
+            })
+            if files.count <= 20 { items.append(submenu("Open With", Icon.openIn, openWith(files, first))) }
         }
-        items += Menus.items(for: entries)
-        items += removeItems(entries, recent: recent)
-        return NSMenu(items)
+        if entries.count == 1, let one = entries.first, let elsewhere = one.elsewhere, !elsewhere.isEmpty {
+            items.append(submenu("Play From", "arrow.triangle.branch", playFrom(one, elsewhere)))
+        }
+        items += Menus.items(.more, for: entries) + [.separator()] + suggestItems(entries) + [.separator()] + arrange
+        let actions = paths.prefix(200).map { Core.source(of: $0).actions }
+        if actions.allSatisfy({ $0 & CanDo.hide != 0 }), entries.contains(where: { $0.isLocal }) {
+            items += [.separator(), ActionItem("Hide from Library", Icon.hide) { hide(paths) }]
+        }
+        return items
     }
 
     /// The core's `RiseMediaAction`.
@@ -95,23 +120,25 @@ extension Actions {
     }
 
     private static func favouriteItems(_ entries: [Entry]) -> [NSMenuItem] {
-        let songs = entries.filter { !$0.isVideo }
-        let paths = songs.flatMap(\.paths)
+        let paths = entries.filter { !$0.isVideo }.flatMap(\.paths)
         guard !paths.isEmpty else { return [] }
         let known = Set(Playlists.favouritePaths().map { $0.lowercased() })
-        let isIn = paths.allSatisfy { known.contains($0.lowercased()) }
-        var items: [NSMenuItem] = [.separator(), isIn
-            ? ActionItem("Remove from Favourites", "star.slash") { favourite(paths, false) }
-            : ActionItem("Add to Favourites", "star") { favourite(paths, true) }]
-        guard (try? Core.call("media.canSuggest", ["paths": paths])).flatMap(Core.object) as? Bool == true, songs.count <= 200 else { return items }
+        return [paths.allSatisfy { known.contains($0.lowercased()) }
+            ? ActionItem("Remove from Favourites", Icon.unfavourite) { favourite(paths, false) }
+            : ActionItem("Add to Favourites", Icon.favourite) { favourite(paths, true) }]
+    }
+
+    private static func suggestItems(_ entries: [Entry]) -> [NSMenuItem] {
+        let songs = entries.filter { !$0.isVideo }
+        let paths = songs.flatMap(\.paths)
+        guard !paths.isEmpty, songs.count <= 200, (try? Core.call("media.canSuggest", ["paths": paths])).flatMap(Core.object) as? Bool == true else { return [] }
         let named = songs.flatMap { song in song.paths.map { ["path": $0, "title": song.title, "artist": song.artist] } }
         let said = Settings.shared.call("suggestions.saidOf", ["songs": named]) as? String
-        for (title, name, value) in [("Suggest Less", "hand.thumbsdown", "less"), ("Never Suggest", "nosign", "never")] {
-            items.append(ActionItem(title, name, on: said == value) {
+        return [("Suggest Less", "less"), ("Never Suggest", "never")].map { title, value in
+            ActionItem(title, on: said == value) {
                 _ = Settings.shared.call("suggestions.set", ["songs": named, "suggest": said == value ? "normally" : value])
-            })
+            }
         }
-        return items
     }
 
     static func favourite(_ paths: [String], _ add: Bool) {
@@ -130,15 +157,19 @@ extension Actions {
         let links = paths.prefix(20).compactMap { (try? Core.call("media.publicLink", ["path": $0])).flatMap(Core.object) as? String }.compactMap(URL.init)
         let files = paths.filter { !$0.contains("://") }.map { URL(fileURLWithPath: $0) }
         let what: [Any] = files.isEmpty ? links : files.count <= 200 ? files : []
-        var items: [NSMenuItem] = [.separator()]
-        if !what.isEmpty {
-            let share = NSSharingServicePicker(items: what).standardShareMenuItem
-            share.image = symbol("square.and.arrow.up", 13)
-            items.append(share)
+        var items: [NSMenuItem] = what.isEmpty ? [] : [shareItem(what)]
+        items.append(ActionItem("Copy Info", Icon.copy) { copy(info(entries)) })
+        let online = Menus.items(.share, for: entries)
+        if let link = links.first, links.count == 1, !online.contains(where: { $0.title == "Copy Link" }) {
+            items.append(ActionItem("Copy Link", Icon.link) { copy(link.absoluteString) })
         }
-        items.append(ActionItem("Copy Info", "doc.on.doc") { copy(info(entries)) })
-        if let link = links.first, links.count == 1 { items.append(ActionItem("Copy Link", "link") { copy(link.absoluteString) }) }
-        return items
+        return items + online
+    }
+
+    private static func shareItem(_ what: [Any]) -> NSMenuItem {
+        let share = NSSharingServicePicker(items: what).standardShareMenuItem
+        share.image = symbol(Icon.share, 13)
+        return share
     }
 
     /// A line for each, as one would write it to a friend.
@@ -195,19 +226,6 @@ extension Actions {
     }
 
     // MARK: Taking away
-
-    private static func removeItems(_ entries: [Entry], recent: Bool) -> [NSMenuItem] {
-        let paths = entries.flatMap(\.paths)
-        let actions = paths.prefix(200).map { Core.source(of: $0).actions }
-        var items: [NSMenuItem] = []
-        if recent { items.append(ActionItem("Remove from Recently Played", "clock.badge.xmark") { paths.forEach { Settings.shared.forgetRecent($0) } }) }
-        if actions.allSatisfy({ $0 & CanDo.hide != 0 }), entries.contains(where: { $0.isLocal }) {
-            items.append(ActionItem("Hide from Library", "eye.slash") { hide(paths) })
-        }
-        let files = paths.filter { Core.source(of: $0).actions & CanDo.delete != 0 }
-        if !files.isEmpty { items.append(ActionItem("Move to Trash…", "trash") { trash(files) }) }
-        return items.isEmpty ? [] : [.separator()] + items
-    }
 
     static func hide(_ paths: [String]) {
         Library.shared.hide(paths)
@@ -308,47 +326,43 @@ extension Actions {
         }
     }
 
-    static func menu(for playlist: Playlist) -> NSMenu {
+    static func menu(for playlist: Playlist, in place: MenuPlace = .list) -> NSMenu {
         let paths = Playlists.entries(playlist)
-        let isFavourites = Playlists.isFavourites(playlist)
-        var items: [NSMenuItem] = [
-            ActionItem("Play", "play") { Player.shared.play(paths) },
-            ActionItem("Shuffle", "shuffle") { Player.shared.play(paths, shuffled: true) }, .separator(),
-            ActionItem("Play Next", "text.line.first.and.arrowtriangle.forward") { Player.shared.enqueue(paths, next: true) },
-            submenu("Add To", "plus", addToMenu(paths, name: playlist.name)), .separator(),
+        let has = !paths.isEmpty, isOwn = !Playlists.isFavourites(playlist)
+        var items: [NSMenuItem] = place == .page ? [] : [
+            ActionItem("Play", Icon.play) { Player.shared.play(paths) }.enabled(has),
+            ActionItem("Shuffle", Icon.shuffle) { Player.shared.play(paths, shuffled: true) }.enabled(has),
         ]
-        for item in items.prefix(4) { item.isEnabled = !paths.isEmpty }
-        let share = NSSharingServicePicker(items: [URL(fileURLWithPath: playlist.filePath)]).standardShareMenuItem
-        share.image = symbol("square.and.arrow.up", 13)
-        items += [
-            share,
-            ActionItem("Copy Info", "doc.on.doc") {
-                let songs = Library.shared.recent()?.rows(for: paths) ?? []
-                copy(([playlist.name] + songs.map { info([$0]) }).joined(separator: "\n"))
-            },
-            ActionItem("Export…", "arrow.up.doc") {
-                save(playlist.name.replacingOccurrences(of: "/", with: "-") + ".m3u8") { path in trying("Couldn’t export the playlist") { try Playlists.export(playlist, to: path) } }
-            },
-            .separator(),
-        ]
-        if !isFavourites { items.append(ActionItem("Edit Details…", "pencil") { RootViewController.current?.presentAsSheet(PlaylistSheet(editing: playlist)) }) }
-        items.append(ActionItem("Choose Cover…", "photo") {
+        items.append(ActionItem("Play Next", Icon.playNext) { Player.shared.enqueue(paths, next: true) }.enabled(has))
+        if place != .page { items.append(submenu("Add To", Icon.addTo, addToMenu(paths, name: playlist.name)).enabled(has)) }
+        items.append(.separator())
+        if isOwn { items.append(ActionItem("Edit Details…", Icon.edit) { RootViewController.current?.presentAsSheet(PlaylistSheet(editing: playlist)) }) }
+        let choose = ActionItem("Choose Cover…", Icon.picture) {
             panel("Choose", folders: false, files: true, types: [.image], many: false) { urls in
                 trying("Couldn’t change the cover") { try Playlists.setCover(playlist, urls.first?.path) }
             }
-        })
-        if playlist.coverPath != nil {
-            items.append(ActionItem("Remove Cover", "minus.circle") { trying("Couldn’t change the cover") { try Playlists.setCover(playlist, nil) } })
         }
+        items += [playlist.coverPath == nil ? choose : submenu("Cover", Icon.picture, [
+            choose, ActionItem("Remove Cover", Icon.remove) { trying("Couldn’t change the cover") { try Playlists.setCover(playlist, nil) } },
+        ]), .separator(), submenu("Share", Icon.share, [
+            shareItem([URL(fileURLWithPath: playlist.filePath)]),
+            ActionItem("Copy Info", Icon.copy) {
+                let songs = Library.shared.recent()?.rows(for: paths) ?? []
+                copy(([playlist.name] + songs.map { info([$0]) }).joined(separator: "\n"))
+            },
+            ActionItem("Export…", Icon.export) {
+                save(playlist.name.replacingOccurrences(of: "/", with: "-") + ".m3u8") { path in trying("Couldn’t export the playlist") { try Playlists.export(playlist, to: path) } }
+            },
+        ])]
         if !playlist.filePath.isEmpty {
-            items.append(ActionItem("Show in Finder", "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: playlist.filePath)]) })
+            items.append(ActionItem("Show in Finder", Icon.finder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: playlist.filePath)]) })
         }
-        if !isFavourites {
-            items += [.separator(), ActionItem("Remove Playlist…", "trash") {
+        if isOwn {
+            items += [.separator(), ActionItem("Remove Playlist…", Icon.trash) {
                 confirm("Remove “\(playlist.name)”?", "The songs in it stay where they are, and so does the playlist’s file.", "Remove") { remove(playlist) }
             }]
         }
-        return NSMenu(items)
+        return .brief(items)
     }
 
     static func remove(_ playlist: Playlist) {

@@ -4,6 +4,9 @@ import CoreImage
 /// The top of an album, playlist or artist: its picture, soft behind and whole in front.
 final class HeroView: NSView {
     static let height: CGFloat = 286
+    /// Only what is known about it and its buttons, under covers that show the rest.
+    var isCompact = false { didSet { if isCompact != oldValue { compact() } } }
+    var height: CGFloat { isCompact ? 92 : Self.height }
     let cover: CoverView
     /// Lies behind the page, further down than the hero goes. The bar at the top puts it there.
     let backdrop = HeroBackdrop()
@@ -73,6 +76,8 @@ final class HeroView: NSView {
         column.setCustomSpacing(16, after: words)
         column.setCustomSpacing(16, after: details)
         column.detachesHiddenViews = true
+        middle = column.centerYAnchor.constraint(equalTo: lift.centerYAnchor)
+        self.column = column
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 18
         shadow.shadowOffset = NSSize(width: 0, height: -6)
@@ -89,7 +94,7 @@ final class HeroView: NSView {
         lift.size(190, 190)
         activate(lift.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28), lift.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -28),
                  column.leadingAnchor.constraint(equalTo: lift.trailingAnchor, constant: 24), column.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
-                 column.centerYAnchor.constraint(equalTo: lift.centerYAnchor))
+                 middle)
         place.heightAnchor.constraint(equalToConstant: 28).isActive = true
         hold()
         cover.imageChanged = { [weak self] in self?.changed() }
@@ -100,6 +105,16 @@ final class HeroView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private var middle: NSLayoutConstraint!
+    private var column: NSStackView!
+
+    private func compact() {
+        for view in [lift, title, subtitle, words, logo, tint] as [NSView] { view.isHidden = true }
+        lift.removeFromSuperview()
+        activate(column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28), column.topAnchor.constraint(equalTo: topAnchor, constant: 18))
+        column.setCustomSpacing(12, after: details)
+    }
+
     /// Shows an artist's logo for their name, if they have one.
     func show(logoOf artist: String) {
         logoOf = artist
@@ -107,7 +122,7 @@ final class HeroView: NSView {
     }
 
     private func readLogo() {
-        guard let artist = logoOf else { return }
+        guard let artist = logoOf, !isCompact else { return }
         let onLight = !Theme.isDark(self)
         Task {
             guard let image = await ServiceInfo.logo(artist: artist, onLight: onLight), logoOf == artist, onLight == !Theme.isDark(self) else { return }
@@ -140,7 +155,7 @@ final class HeroView: NSView {
 
     /// The buttons lose their words where there is no room for them.
     override func layout() {
-        if holdsButtons { buttons.fit(bounds.width - 266) }
+        if holdsButtons { buttons.fit(bounds.width - (isCompact ? 56 : 266)) }
         if let size = logoImage?.size, size.width > 0, size.height > 0 {
             let scale = min(min(420, max(bounds.width - 266, 80)) / size.width, 76 / size.height)
             logoSize[0].constant = size.width * scale
@@ -151,12 +166,13 @@ final class HeroView: NSView {
 
     /// Behind the page, for an artist or album with motion artwork, as long as pictures there are wanted.
     func show(header url: URL?) {
-        guard Settings.shared.bool("Look.HeaderArt") else { return }
+        guard !isCompact, Settings.shared.bool("Look.HeaderArt") else { return }
         backdrop.show(video: url)
     }
 
     /// The cover itself moves.
     func show(video url: URL?) {
+        guard !isCompact else { return }
         if video == nil, url != nil {
             let made = LoopingCover(corners: nil)
             cover.add(made)
@@ -175,9 +191,10 @@ final class HeroView: NSView {
 
     func set(title text: String, link: String?, details line: String, description: String? = nil) {
         title.stringValue = text
-        subtitle.isHidden = link?.isEmpty ?? true
+        subtitle.isHidden = isCompact || link?.isEmpty ?? true
         subtitle.attributedTitle = NSAttributedString(string: link ?? "", attributes: [.font: Typeface.font(16, .medium), .foregroundColor: NSColor.labelColor])
         details.stringValue = line
+        if isCompact { return changed() }
         words.stringValue = description ?? ""
         words.isHidden = description?.isEmpty ?? true
         words.toolTip = description
@@ -187,16 +204,17 @@ final class HeroView: NSView {
     func show(art path: String?, picture: String? = nil) {
         // A page is read again whenever the library changes, and mostly has the same picture.
         let wanted = picture ?? path
+        guard !isCompact else { return }
         guard wanted != shown || cover.image == nil else { return }
         shown = wanted
-        if let picture, let image = NSImage(contentsOfFile: picture) {
+        if let picture, let image = NSImage.shared(file: picture, atMost: 1600) {
             cover.image = image
             backdrop.show(image, whole: isPerson)
         } else {
-            cover.show(path, large: true)
+            cover.show(path)
             guard let path else { return backdrop.show(nil) }
             Task {
-                let image = await Artwork.shared.picture(for: path, large: true)
+                let image = await Artwork.shared.picture(for: path, isPerson ? .large : .card)
                 if shown == wanted { backdrop.show(image, whole: isPerson) }
             }
         }
@@ -204,12 +222,12 @@ final class HeroView: NSView {
 
     /// Several covers, for a playlist without a picture of its own.
     func show(collage: [String]) {
-        guard shown != collage.joined() else { return }
+        guard !isCompact, shown != collage.joined() else { return }
         shown = collage.joined()
         cover.show(GridItem(title: "", subtitle: "", art: nil, symbol: "music.note.list", collage: collage, open: {}))
         guard let first = collage.first else { return backdrop.show(nil) }
         Task { [shown] in
-            let image = await Artwork.shared.picture(for: first, large: true)
+            let image = await Artwork.shared.picture(for: first, .card)
             if self.shown == shown { backdrop.show(image) }
         }
     }
@@ -217,7 +235,7 @@ final class HeroView: NSView {
     /// The colour of the cover, strongest at the top.
     func fade(into colour: NSColor?) {
         // A photo is to be seen, and goes into the colour of the page by itself.
-        guard !isPerson else { return tint.colours = [] }
+        guard !isPerson, !isCompact else { return tint.colours = [] }
         tint.colours = colour.map { [$0.withAlphaComponent(0.8), $0.withAlphaComponent(0.35), $0.withAlphaComponent(0)] } ?? []
     }
 }
@@ -269,7 +287,7 @@ final class HeroBackdrop: NSView {
         if video.isHidden { picture.opacity = level }
         guard let image else { return picture.contents = nil }
         Task {
-            let soft = await Task.detached { whole ? image.cgImage(forProposedRect: nil, context: nil, hints: nil) : Self.soften(image) }.value
+            let soft = await Task.detached { whole ? image.drawn : Self.soften(image) }.value
             guard turn == self.turn else { return }
             if Motion.isOn {
                 let fade = CATransition()
@@ -315,7 +333,7 @@ class HeroPage: SongListPage {
 
     override func loadView() {
         super.loadView()
-        StickyBar.attach(hero, to: scroll, in: view)
+        if !isBelow { StickyBar.attach(hero, to: scroll, in: view) }
         paint()
         watching = view.observe(\.effectiveAppearance) { [weak self] _, _ in MainActor.assumeIsolated { self?.paint() } }
     }
@@ -385,11 +403,18 @@ class HeroPage: SongListPage {
 
     /// The hero, what comes between, and the title of the songs.
     func header(_ title: String?, shelves: [NSView] = []) {
+        above = (title, shelves)
+        layHeader(title, shelves)
+    }
+
+    private func layHeader(_ title: String?, _ shelves: [NSView]) {
+        shownTitle = title
         let holder = NSView()
+        hero.isCompact = isBelow
         holder.add(hero)
         activate(hero.topAnchor.constraint(equalTo: holder.topAnchor), hero.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
-                 hero.trailingAnchor.constraint(equalTo: holder.trailingAnchor), hero.heightAnchor.constraint(equalToConstant: HeroView.height))
-        let height = Self.pile(shelves, in: holder, from: HeroView.height)
+                 hero.trailingAnchor.constraint(equalTo: holder.trailingAnchor), hero.heightAnchor.constraint(equalToConstant: hero.height))
+        let height = Self.pile(shelves, in: holder, from: hero.height)
         if let title {
             let words = label(title, 18, .semibold)
             words.setAccessibilityRole(.init(rawValue: "AXHeading"))
@@ -400,6 +425,37 @@ class HeroPage: SongListPage {
     }
 
     func footer(_ shelves: [NSView]) {
+        below = shelves
+        layFooter(shelves)
+    }
+
+    private var above: (title: String?, shelves: [NSView]) = (nil, []), below: [NSView] = []
+    private var isSifted = false
+    private var shownTitle: String?
+
+    override func sift(hasSongs: Bool) -> Bool {
+        guard !wanted.isEmpty || isSifted else { return false }
+        isSifted = !wanted.isEmpty
+        // A shelf without cards is the title of the songs.
+        func left(_ shelf: Shelf) -> Bool { shelf.isEmpty ? hasSongs || wanted.isEmpty : shelf.sift(wanted) }
+        func left(_ views: [NSView]) -> [NSView] {
+            views.flatMap { view -> [NSView] in
+                if let both = view as? Highlights {
+                    let found = [both.first, both.second].filter(left)
+                    return found.count == 2 ? [Highlights(both.first, both.second)] : found
+                }
+                return (view as? Shelf).map(left) == false ? [] : [view]
+            }
+        }
+        let top = left(above.shelves), bottom = left(below)
+        let title = hasSongs || wanted.isEmpty ? above.title : nil
+        // Without shelves it is often the header that it was.
+        if !above.shelves.isEmpty || title != shownTitle { layHeader(title, top) }
+        layFooter(bottom)
+        return !(top + bottom).isEmpty
+    }
+
+    private func layFooter(_ shelves: [NSView]) {
         guard !shelves.isEmpty else { return setFooter(nil, height: 0) }
         let holder = NSView()
         let height = Self.pile(shelves, in: holder, from: 0)

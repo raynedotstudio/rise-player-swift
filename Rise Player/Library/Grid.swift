@@ -23,10 +23,15 @@ struct GridItem {
     var menu: (() -> NSMenu)?
     /// The artist whose logo it has for a title.
     var logo: String?
+    /// Other words it is found by, such as the artist where that is not said.
+    var words = ""
     /// Its page, for under Cover Flow.
     var page: Page?
     /// Of a tile, from one corner to the other.
     var colours: [NSColor] = []
+
+    /// What tells it from the others on a page, however that is shown.
+    var key: String { title + "\n" + (files.first ?? art ?? subtitle) }
 }
 
 struct GridSection {
@@ -41,6 +46,8 @@ struct GridSection {
     var isStrip = false
     /// Rows that are words with a symbol, and need little room.
     var isCompact = false
+    /// The logo before the title, for what is from a service.
+    var logo: NSImage?
     /// A button beside the title.
     var action: (title: String, run: () -> Void)?
 
@@ -61,6 +68,15 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
     override var jumps: Jumps? { made }
     private static let cell = NSUserInterfaceItemIdentifier("cell")
     private static let head = NSUserInterfaceItemIdentifier("head")
+
+    override var keepsSides: Bool { true }
+    override func sidesChanged() {
+        grid.collectionViewLayout?.invalidateLayout()
+        for side in header.superview?.constraints ?? [] where side.firstItem === header {
+            if side.firstAttribute == .leading { side.constant = sides.left }
+            if side.firstAttribute == .trailing { side.constant = -sides.right }
+        }
+    }
 
     /// A header that scrolls with the cards, for pages that have no `PageHeader`.
     func setHeader(_ view: NSView, height: CGFloat) {
@@ -100,7 +116,10 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         }
         return NSCollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
             guard let self, self.sections.indices.contains(index) else { return nil }
-            return Self.layout(self.sections[index], environment.container.effectiveContentSize.width - 48)
+            let made = Self.layout(self.sections[index], environment.container.effectiveContentSize.width - 48 - self.sides.left - self.sides.right)
+            made.contentInsets.leading += self.sides.left
+            made.contentInsets.trailing += self.sides.right
+            return made
         }, configuration: configuration)
     }
 
@@ -199,13 +218,17 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         }
         let arrangement = arrangement
         let isFlow = arrangement?.layout == .flow && !filled.isEmpty
-        pageHeader?.isFlow = isFlow
-        showFlow(isFlow, filled)
+        let isSwitch = arrangement.map { last != nil && last! != ($0.layout, $0.size) } ?? false && view.window != nil && Motion.isOn
+        let old = isSwitch ? seen() : [], mark = isSwitch ? mark() : nil
+        last = arrangement.map { ($0.layout, $0.size) }
+        pageHeader?.setFlow(isFlow, animated: isSwitch)
+        showFlow(isFlow, filled, fading: isSwitch, from: mark)
         scroll.isHidden = isFlow
         pageHeader?.heading = nil
         grid.collectionViewLayout?.invalidateLayout()
         if !isFlow { grid.reloadData() }
         settle(empty: filled.isEmpty ? empty() : nil, below: headerHeight)
+        defer { if isSwitch { fly(from: old, mark) } }
         guard !isFlow, !kept.isEmpty else { return }
         let wanted = Set(kept)
         var paths: Set<IndexPath> = []
@@ -215,38 +238,87 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         grid.selectionIndexPaths = paths
     }
 
-    private var lastLayout: CardLayout?
+    // MARK: From one way to show it to another
 
-    private func showFlow(_ wanted: Bool, _ sections: [GridSection]) {
-        // Another layout fades in, and the covers of Cover Flow under it out.
-        if let arrangement, let last = lastLayout, last != arrangement.layout {
-            Motion.appear(scroll, seconds: 0.25)
-            if let flow, !wanted, let picture = flow.still() {
-                view.addSubview(picture, positioned: .above, relativeTo: scroll)
-                Motion.run(0.18, { picture.animator().alphaValue = 0 }, then: { picture.removeFromSuperview() })
-            }
+    /// The way it is shown now.
+    private var last: (layout: CardLayout, size: CardSize)?
+    private let flights = CoverFlights()
+
+    /// The cards that can be seen, in the order they have on the page.
+    private var cards: [(path: IndexPath, card: Card, item: GridItem)] {
+        grid.visibleItems().compactMap { one -> (IndexPath, Card, GridItem)? in
+            guard let card = (one as? CardItem)?.card, let path = grid.indexPath(for: one), let item = item(at: path) else { return nil }
+            return (path, card, item)
+        }.sorted { $0.0 < $1.0 }
+    }
+
+    private func seen() -> [CoverFlights.Seen] {
+        if let flow { return flow.covers.seen() }
+        return scroll.isHidden ? [] : cards.compactMap { flights.seen($0.card.cover, $0.item.key) }
+    }
+
+    /// What the listener is looking at, to have it in sight the other way too, and how far down the page it is. At the top that is the top.
+    private func mark() -> (key: String, top: CGFloat?)? {
+        if let flow { return flow.covers.item.map { ($0.key, nil) } }
+        if let chosen = selectedItems.first { return (chosen.key, nil) }
+        guard offset > 40 else { return nil }
+        let top = scroll.contentView.bounds.minY + (pageHeader?.shownHeight ?? 56)
+        for one in cards {
+            if let frame = grid.layoutAttributesForItem(at: one.path)?.frame, frame.minY >= top - frame.height / 2 { return (one.item.key, max(frame.minY - scroll.contentView.bounds.minY, 0)) }
         }
-        lastLayout = arrangement?.layout
+        return nil
+    }
+
+    private func place(of key: String) -> IndexPath? {
+        for (section, own) in sections.enumerated() { if let item = own.items.firstIndex(where: { $0.key == key }) { return IndexPath(item: item, section: section) } }
+        return nil
+    }
+
+    private func fly(from old: [CoverFlights.Seen], _ mark: (key: String, top: CGFloat?)?) {
+        if let flow {
+            flights.clear()
+            view.layoutSubtreeIfNeeded()
+            return flow.arrive(from: old)
+        }
+        view.layoutSubtreeIfNeeded()
+        if let mark, let path = place(of: mark.key), let frame = grid.layoutAttributesForItem(at: path)?.frame {
+            let bounds = scroll.contentView.bounds, top = pageHeader?.shownHeight ?? 56
+            if let wanted = mark.top {
+                goTo(max(frame.minY - wanted + scroll.contentInsets.top, 0))
+            } else if frame.minY < bounds.minY + top || frame.maxY > bounds.maxY - bottomInset {
+                goTo(max(frame.midY - (bounds.height + top - bottomInset) / 2 + scroll.contentInsets.top, 0))
+            }
+            view.layoutSubtreeIfNeeded()
+        }
+        let cards = cards
+        cards.forEach { $0.card.layoutSubtreeIfNeeded() }
+        let known = Set(old.map(\.key))
+        flights.fly(old, to: cards.map { ($0.item.key, $0.card.cover) }, over: scroll, in: view, offset: scroll.contentView.bounds.minY)
+        for (place, one) in cards.enumerated() { one.card.comeIn(after: Flight.delay(place), withCover: !known.contains(one.item.key)) }
+    }
+
+    private func showFlow(_ wanted: Bool, _ sections: [GridSection], fading: Bool, from mark: (key: String, top: CGFloat?)?) {
         guard wanted, let arrangement else {
-            flow?.leave()
+            flow?.leave(fading: fading)
             flow = nil
             return
         }
-        let flow = flow ?? {
+        let isNew = flow == nil, flow = flow ?? {
             let made = FlowView(owner: self)
             view.addSubview(made, positioned: .above, relativeTo: scroll)
             made.translatesAutoresizingMaskIntoConstraints = false
-            activate(made.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), made.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            activate(made.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), made.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
                      made.topAnchor.constraint(equalTo: view.topAnchor, constant: 96), made.bottomAnchor.constraint(equalTo: view.bottomAnchor))
             self.flow = made
             DispatchQueue.main.async { [weak made] in
                 made?.takeFocus()
-                made.map { Motion.appear($0, seconds: 0.25) }
+                if !fading { made.map { Motion.appear($0, seconds: 0.25) } }
             }
             return made
         }()
         flow.bottomInset = bottomInset
         flow.show(sections, arrangement)
+        if isNew, let mark, let place = sections.flatMap(\.items).firstIndex(where: { $0.key == mark.key }) { flow.covers.begin(at: place) }
     }
 
     override var bottomInset: CGFloat { didSet { flow?.bottomInset = bottomInset } }
@@ -269,6 +341,7 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
     /// The heading of the cards at the top stays in sight.
     override func didScroll() {
         super.didScroll()
+        flights.scrolled(scroll.contentView.bounds.minY)
         guard let pageHeader, let made, sections.count > 1 || sections.first?.title != nil, pageHeader.isScrolled else {
             pageHeader?.heading = nil
             return
@@ -300,6 +373,9 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         return item
     }
 
+    func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) { (item as? CardItem)?.card.wake() }
+    func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) { (item as? CardItem)?.card.rest() }
+
     /// A menu is about everything that is chosen when it is opened on a part of it.
     private func menu(for card: CardItem?) -> NSMenu? {
         guard let card, let path = grid.indexPath(for: card), let one = item(at: path) else { return nil }
@@ -313,10 +389,15 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         view.subviews.forEach { $0.removeFromSuperview() }
         if kind == "page" {
             view.add(header)
-            header.fill(view)
+            activate(header.topAnchor.constraint(equalTo: view.topAnchor), header.bottomAnchor.constraint(equalTo: view.bottomAnchor), header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: sides.left),
+                     header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -sides.right))
         } else {
             let title = sections[indexPath.section].title ?? ""
-            let words: NSView = made.map { jumps in GroupHeading(title) { jumps.open(from: $0, $0.bounds) } } ?? label(title, 18, .semibold)
+            let words: NSView = made.map { jumps in GroupHeading(title) { jumps.open(from: $0, $0.bounds) } } ?? (sections[indexPath.section].logo.map { logo in
+                let picture = NSImageView(image: logo)
+                picture.setAccessibilityElement(false)
+                return stack(.horizontal, 7, [picture, label(title, 18, .semibold)])
+            } ?? label(title, 18, .semibold))
             view.add(words)
             activate(words.leadingAnchor.constraint(equalTo: view.leadingAnchor), words.centerYAnchor.constraint(equalTo: view.centerYAnchor),
                      words.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor))
@@ -409,6 +490,7 @@ final class CardItem: NSCollectionViewItem {
     override func prepareForReuse() {
         super.prepareForReuse()
         card.isChosen = false
+        card.rest()
     }
 
     private func choose() {
@@ -420,12 +502,12 @@ final class CardItem: NSCollectionViewItem {
 
 /// A picture with words under it, or beside it in a row.
 final class Card: NSView, NSDraggingSource {
-    private let cover = CoverView()
+    let cover = CoverView()
     private let title = label("", 13, .medium)
     private let subtitle = label("", 12, .regular, .secondaryLabelColor)
     private let detail = label("", 12, .regular, .secondaryLabelColor)
-    private let play = IconButton("play.fill", "Play", side: 38, points: 15) {}
-    private let playGlass = GlassView()
+    /// Only while the pointer is over it, as glass takes more memory than all the rest of a card.
+    private var playGlass: GlassView?
     private let logos = ServiceLogos()
     private let written = NSImageView()
     private var writing: Task<Void, Never>?
@@ -442,15 +524,10 @@ final class Card: NSView, NSDraggingSource {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerCurve = .continuous
-        playGlass.cornerRadius = 19
-        playGlass.show(play)
-        play.target = self
-        play.action = #selector(playPressed)
-        playGlass.isHidden = true
         written.isHidden = true
         written.imageScaling = .scaleProportionallyUpOrDown
         written.setAccessibilityElement(false)
-        for view in [cover, title, written, subtitle, detail, logos, playGlass] { addSubview(view) }
+        for view in [cover, title, written, subtitle, detail, logos] { addSubview(view) }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
@@ -460,11 +537,33 @@ final class Card: NSView, NSDraggingSource {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
+    func rest() {
+        isResting = true
+        cover.rest()
+        writing?.cancel()
+        written.image = nil
+    }
+
+    private var isResting = false
+    /// Shows again what it had, for one that comes back into view as it is.
+    func wake() { if isResting, let item { show(item, section) } }
+
+    /// What it stands for.
+    var name: String { item?.title ?? "" }
+
+    /// After the page has been shown another way: the words fade in, and the cover with them unless it flies here.
+    func comeIn(after delay: Double, withCover: Bool) {
+        if withCover { return CoverFlights.appear(self, after: delay + 0.04) }
+        for words in [title, subtitle, detail, written, logos] as [NSView] { CoverFlights.appear(words, after: delay + 0.12) }
+    }
+
     func show(_ item: GridItem, _ style: GridItem.Style) { show(item, GridSection(title: nil, style: style, items: [item])) }
 
     func show(_ item: GridItem, _ section: GridSection) {
         self.item = item
         self.section = section
+        isResting = false
+        for view in [self, cover, title, subtitle, detail, written, logos] as [NSView] { CoverFlights.rest(view) }
         title.stringValue = item.title
         subtitle.stringValue = item.subtitle
         detail.stringValue = item.detail
@@ -476,6 +575,7 @@ final class Card: NSView, NSDraggingSource {
         cover.symbol = item.symbol
         let isCentred = section.style == .round && !section.isHorizontal
         for words in [title, subtitle, detail] { words.alignment = isCentred ? .center : .left }
+        cover.pictureSize = section.style == .row ? .row : .card
         cover.show(item)
         logos.show(item.source)
         writeLogo()
@@ -555,7 +655,7 @@ final class Card: NSView, NSDraggingSource {
                 words.frame = NSRect(x: x, y: y, width: bounds.width - x - 10, height: height)
                 y += height + 1
             }
-            playGlass.frame = NSRect(x: bounds.width - 46, y: isTop ? bounds.height - 48 : (bounds.height - 38) / 2, width: 38, height: 38)
+            playGlass?.frame = NSRect(x: bounds.width - 46, y: isTop ? bounds.height - 48 : (bounds.height - 38) / 2, width: 38, height: 38)
             logos.frame = NSRect(x: left + width - logos.width - 3, y: cover.frame.maxY - 19, width: logos.width, height: 16)
         } else {
             let art = section.style == .wide ? bounds.width * 9 / 16 : bounds.width
@@ -565,7 +665,7 @@ final class Card: NSView, NSDraggingSource {
                 words.frame = NSRect(x: 0, y: y, width: bounds.width, height: 17)
                 y += 18
             }
-            playGlass.frame = NSRect(x: bounds.width - 46, y: max(cover.frame.height - 46, 0), width: 38, height: 38)
+            playGlass?.frame = NSRect(x: bounds.width - 46, y: max(cover.frame.height - 46, 0), width: 38, height: 38)
             logos.frame = NSRect(x: 8, y: max(cover.frame.height - 24, 0), width: logos.width, height: 16)
         }
         written.frame = title.frame.insetBy(dx: 0, dy: -1)
@@ -579,7 +679,7 @@ final class Card: NSView, NSDraggingSource {
 
     private func showHover(softly: Bool = false) {
         let plays = hovered && item?.play != nil
-        if softly { Motion.show(playGlass, plays) } else { playGlass.isHidden = !plays; playGlass.alphaValue = 1 }
+        showPlay(plays, softly)
         let old = layer?.backgroundColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let fill: NSColor? = isChosen ? .controlAccentColor.withAlphaComponent(0.28) : hovered && isTile ? .labelColor.withAlphaComponent(0.07)
@@ -595,6 +695,34 @@ final class Card: NSView, NSDraggingSource {
         }
         layer?.borderWidth = isChosen ? 2 : 0
         setAccessibilitySelected(isChosen)
+    }
+
+    private func showPlay(_ isIt: Bool, _ softly: Bool) {
+        if isIt, playGlass == nil {
+            let play = IconButton("play.fill", "Play", side: 38, points: 15) {}, glass = GlassView()
+            play.target = self
+            play.action = #selector(playPressed)
+            glass.cornerRadius = 19
+            glass.show(play)
+            glass.isHidden = true
+            addSubview(glass)
+            playGlass = glass
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
+        guard let glass = playGlass else { return }
+        guard softly else {
+            glass.isHidden = !isIt
+            if !isIt { dropPlay() }
+            return
+        }
+        Motion.show(glass, isIt)
+        if !isIt { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in if let self, !(hovered && item?.play != nil) { dropPlay() } } }
+    }
+
+    private func dropPlay() {
+        playGlass?.removeFromSuperview()
+        playGlass = nil
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
@@ -645,11 +773,19 @@ final class Card: NSView, NSDraggingSource {
 
 /// The logos of the services something is on.
 final class ServiceLogos: NSView {
-    private static let pictures: [(Int, String, NSImage?)] = [(2, "Apple Music", "applemusic"), (4, "Spotify", "spotify")].map { bit, title, name in
-        (bit, title, Bundle.main.url(forResource: name, withExtension: "png").flatMap(NSImage.init(contentsOf:)))
-    }
+    private static let pictures: [(Int, String, NSImage?)] = Service.allCases.map { ($0.place, $0.name, ServiceLogo.image($0.rawValue)) }
     private var views: [NSImageView] = []
-    var width: CGFloat { CGFloat(views.count) * 19 }
+    var width: CGFloat { Self.width(views.count) }
+    static func width(_ count: Int) -> CGFloat { CGFloat(count) * 19 }
+
+    /// The most that any of these has.
+    static func most(_ sources: some Sequence<Int>) -> Int {
+        guard Settings.shared.bool("Look.ServiceLogos") else { return 0 }
+        let places = pictures.filter { $0.2 != nil }.map(\.0)
+        var most = 0
+        for source in Set(sources) { most = max(most, places.reduce(0) { $0 + (source & $1 != 0 ? 1 : 0) }) }
+        return most
+    }
 
     func show(_ source: Int) {
         let wanted = source & 6 != 0 && Settings.shared.bool("Look.ServiceLogos") ? Self.pictures.filter { source & $0.0 != 0 && $0.2 != nil } : []

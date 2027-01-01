@@ -49,7 +49,36 @@ final class GlassView: NSView {
         #endif
     }()
 
+    /// Shows what is in it and nothing of itself.
+    var isBare = false {
+        didSet {
+            guard isBare != oldValue else { return }
+            if #available(macOS 26.0, *), let glass = panel as? NSGlassEffectView {
+                // What is in it can't be seen without it, so that moves out.
+                let inside = glass.contentView
+                if isBare { held = inside; glass.contentView = nil; inside.map(hold) } else if let held { self.held = nil; held.removeFromSuperview(); show(held) }
+                glass.isHidden = isBare
+            } else if let blur = panel as? NSVisualEffectView {
+                blur.state = isBare ? .inactive : .active
+                blur.material = isBare ? .sidebar : .popover
+                blur.blendingMode = isBare ? .behindWindow : .withinWindow
+                blur.layer?.borderWidth = isBare ? 0 : 1
+            }
+        }
+    }
+    private var held: NSView?
+
+    private func hold(_ view: NSView) {
+        view.removeFromSuperview()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        view.fill(self)
+    }
+
     private var isGlass: Bool { !(panel is NSVisualEffectView) }
+
+    /// What was in it can go somewhere else.
+    func clear() { if #available(macOS 26.0, *), let glass = panel as? NSGlassEffectView { glass.contentView = nil } }
 
     func show(_ view: NSView) {
         if #available(macOS 26.0, *), let glass = panel as? NSGlassEffectView {

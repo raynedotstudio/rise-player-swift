@@ -15,6 +15,8 @@ class PageViewController: NSViewController {
     }
     /// How it is sorted and shown, for the View menu.
     var arrangement: Arrangement? { nil }
+    /// It is shown under the covers of Cover Flow, which have its picture and its name already.
+    var isBelow = false
     /// The groups there are to go to.
     var jumps: Jumps? { nil }
     /// What the window takes on while this page is open.
@@ -38,6 +40,11 @@ final class ContentViewController: NSViewController {
     /// What a pinned panel takes of the width.
     private(set) var sideInset: CGFloat = 0 { didSet { if sideInset != oldValue { pageEnd.constant = -sideInset } } }
     weak var bar: MediaBar?
+    /// The sidebar at the end of the window, and the width that it and the page have between them.
+    weak var panelItem: NSSplitViewItem?
+    /// The whole window, which what lies over the page is placed in, so that it stays where it is when the page gets another width.
+    weak var overAll: NSView?
+    lazy var wholeWidth: () -> CGFloat = { [unowned self] in view.safeAreaRect.width }
     private var inset: CGFloat { barShown ? MediaBar.height + 32 : 16 }
 
     override func loadView() {
@@ -45,7 +52,7 @@ final class ContentViewController: NSViewController {
         view.add(tint)
         tint.fill(view)
         view.addLayoutGuide(room)
-        pageEnd = room.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        pageEnd = room.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         activate(room.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), pageEnd, room.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), room.bottomAnchor.constraint(equalTo: view.bottomAnchor))
         let centre = NotificationCenter.default
         let changes = [centre.publisher(for: .libraryChanged), centre.publisher(for: .playlistsChanged), centre.publisher(for: .recentChanged)]
@@ -71,6 +78,10 @@ final class ContentViewController: NSViewController {
             tint.layer?.add(fade, forKey: "fade")
         }
         tint.colour = Theme.glaze > 0 ? colour?.withAlphaComponent(Theme.glaze) : nil
+        for part in page?.view.subviews ?? [] {
+            (part as? PageHeader)?.glaze = tint.colour
+            (part as? StickyBar)?.glaze = tint.colour
+        }
         if view.window?.appearance != page?.suited { view.window?.appearance = page?.suited }
     }
 
@@ -89,7 +100,7 @@ final class ContentViewController: NSViewController {
         next.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(next.view, positioned: .above, relativeTo: tint)
         activate(next.view.topAnchor.constraint(equalTo: view.topAnchor), next.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                 next.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), next.view.trailingAnchor.constraint(equalTo: room.trailingAnchor))
+                 next.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), next.view.trailingAnchor.constraint(equalTo: view.trailingAnchor))
         next.bottomInset = inset
         next.offset = offsets[new] ?? 0
         next.glazeChanged = { [weak self] in self?.paint() }
@@ -98,6 +109,7 @@ final class ContentViewController: NSViewController {
         if let hero = (next as? HeroPage)?.hero { CardFlight.land(on: hero.cover, corners: { [weak hero] in hero.map { $0.cover.isRound ? $0.cover.bounds.width / 2 : Theme.coverCorners($0.cover.bounds.width) } ?? 0 }, in: view) }
         // It comes up a little, over the last one.
         Motion.slideIn(next.view, by: CGVector(dx: 0, dy: next.view.superview?.isFlipped == true ? 12 : -12))
+        Spare.giveBack()
     }
 
     private weak var leaving: NSView?
@@ -136,9 +148,9 @@ final class ContentViewController: NSViewController {
 }
 
 extension ContentViewController: PanelPlace {
-    var panelArea: NSView { view }
-    var panelLid: NSView? { bar }
-    var panelRoom: CGFloat { view.safeAreaRect.width }
+    var panelArea: NSView { overAll ?? view }
+    var panelLid: NSView? { overAll == nil ? bar : nil }
+    var panelRoom: CGFloat { wholeWidth() }
     var panelFoot: NSView { bar ?? view }
     var isPanelFootShown: Bool { barShown }
     func give(_ width: CGFloat, isColumn: Bool) { sideInset = isColumn ? width : 0 }

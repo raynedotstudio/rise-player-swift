@@ -26,15 +26,28 @@ final class LookAround: ObservableObject {
     func began(_ item: NowPlaying) {
         choose(nil)
         guard item.isVideo else { return }
-        Task {
+        asking = Task {
             let found = await Task.detached { (try? Core.call("sphere.layoutOf", ["path": item.path])).flatMap(Core.object) as? String }.value
-            let online = (Player.shared.engine?.call("online") as? JSON)?["layout"] as? String
-            guard Player.shared.now?.path == item.path, let layout = found ?? online else { return }
-            choose(layout)
+            guard !Task.isCancelled, Player.shared.now?.path == item.path else { return }
+            if let found { choose(found) } else { await askOnline(item.path) }
+        }
+    }
+
+    private var asking: Task<Void, Never>?
+
+    /// YouTube only says that it is such a video. How it is laid out comes in with the first picture that is decoded.
+    private func askOnline(_ path: String) async {
+        for _ in 0 ..< 1200 {
+            guard !Task.isCancelled, Player.shared.now?.path == path, let online = Player.shared.engine?.call("online") as? JSON else { return }
+            if let layout = online["layout"] as? String { return choose(layout) }
+            guard online["isLayoutOpen"] as? Bool == true else { return }
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 
     func choose(_ layout: String?) {
+        // What the listener says counts, also when the video has yet to.
+        asking?.cancel()
         guard layout != self.layout else { return }
         self.layout = layout
         view = layout.flatMap { ask("front", ["layout": $0]) }
@@ -50,6 +63,12 @@ final class LookAround: ObservableObject {
         guard let view else { return }
         self.view = ask("drag", ["view": view.json, "across": across, "down": down, "width": width])
         target = self.view
+    }
+
+    /// A wheel moves it in steps, which are evened out.
+    func scroll(across: Double, down: Double, width: Double) {
+        guard let target else { return }
+        glide(to: ask("drag", ["view": target.json, "across": across, "down": down, "width": width]))
     }
 
     /// Goes on for a moment after the picture was let go of.

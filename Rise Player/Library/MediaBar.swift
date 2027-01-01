@@ -137,23 +137,10 @@ final class MediaBar: NSView {
 
     // MARK: Menus
 
-    /// What can be done with the song, and then with how it plays.
+    /// What can be done with the song, which plays already. One the library doesn't know has the menu of the buttons.
     static func menu() -> NSMenu {
-        let made = NSMenu()
-        if let now = Player.shared.now, let entry = Library.shared.current()?.rows(for: [now.path]).first {
-            made.autoenablesItems = false
-            // It plays already, so what is left is where it goes and what it is.
-            for item in Actions.menu([entry], play: {}).items.dropFirst() {
-                item.menu?.removeItem(item)
-                made.addItem(item)
-            }
-            if made.items.first?.isSeparatorItem == true { made.removeItem(at: 0) }
-            made.addItem(.separator())
-        }
-        // Some of it is in the song's own menu already.
-        let titles = Set(made.items.map(\.title))
-        for item in PlaybackMenus.short() where item.isSeparatorItem ? made.items.last?.isSeparatorItem == false : !titles.contains(item.title) { made.addItem(item) }
-        return made
+        guard let now = Player.shared.now, let entry = Library.shared.current()?.rows(for: [now.path]).first else { return PlaybackMenus.short() }
+        return Actions.menu([entry], play: {}, in: .bar)
     }
 
     /// The picture and the names have the menu of the song, and the rest of the bar that of its buttons.
@@ -206,6 +193,7 @@ private final class BarCover: AreaButton {
 
     init() {
         super.init("Open Now Playing") {}
+        // It flies to Now Playing, where it is large.
         let open = NSImageView(image: symbol("arrow.up.left.and.arrow.down.right", 14, .semibold))
         open.contentTintColor = .white
         sign.add(open)
@@ -237,7 +225,7 @@ private final class BarCover: AreaButton {
 
     func show(_ now: NowPlaying) {
         picture.symbol = now.isVideo ? "film" : "music.note"
-        picture.show(now.path, large: true)
+        picture.show(now.path)
         logos.show(Library.shared.recent()?.rows(for: [now.path]).first?.source ?? 0)
     }
 

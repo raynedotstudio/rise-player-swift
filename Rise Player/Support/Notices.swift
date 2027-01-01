@@ -127,7 +127,7 @@ final class Notice: NSView {
                 self?.close()
             })
         }
-        let menu = NSMenu([ActionItem("Copy message") { [weak self] in self?.copyWords() }])
+        let menu = NSMenu([ActionItem("Copy Message", Icon.copy) { [weak self] in self?.copyWords() }])
         self.menu = menu
         setAccessibilityElement(true)
         setAccessibilityRole(.group)

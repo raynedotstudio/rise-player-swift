@@ -31,24 +31,24 @@ enum PlayerPart {
         }.store(in: &follow)
     }
 
-    private static func add(_ id: String, _ title: String, _ symbol: String, _ available: @escaping () -> Bool, _ on: @escaping () -> Bool, _ run: @escaping () -> Void) {
+    private static func add(_ id: String, _ title: String, _ symbol: String, _ available: @escaping () -> Bool, _ on: (() -> Bool)?, _ run: @escaping () -> Void) {
         Commands.add(id, title, symbol, available: available, on: on, run)
     }
 
     private static func transport() {
         add("playPause", "Play or Pause", "playpause", { hasMedia }, { player.isPlaying }) { player.togglePause() }
-        add("stop", "Stop", "stop", { hasMedia }, { false }) { player.stop() }
-        add("previous", "Previous", "backward.end", { hasMedia }, { false }) { player.previous() }
-        add("next", "Next", "forward.end", { player.hasNext }, { false }) { player.next() }
-        add("skipBack", "Skip Back", "gobackward", { hasMedia }, { false }) { player.skip(forward: false) }
-        add("skipForward", "Skip Forward", "goforward", { hasMedia }, { false }) { player.skip(forward: true) }
-        add("previousChapter", "Previous Chapter", "chevron.backward.to.line", { !player.chapters.isEmpty }, { false }) { player.stepChapter(forward: false) }
-        add("nextChapter", "Next Chapter", "chevron.forward.to.line", { !player.chapters.isEmpty }, { false }) { player.stepChapter(forward: true) }
+        add("stop", "Stop", "stop", { hasMedia }, nil) { player.stop() }
+        add("previous", "Previous", "backward.end", { hasMedia }, nil) { player.previous() }
+        add("next", "Next", "forward.end", { player.hasNext }, nil) { player.next() }
+        add("skipBack", "Skip Back", "gobackward", { hasMedia }, nil) { player.skip(forward: false) }
+        add("skipForward", "Skip Forward", "goforward", { hasMedia }, nil) { player.skip(forward: true) }
+        add("previousChapter", "Previous Chapter", "chevron.backward.to.line", { !player.chapters.isEmpty }, nil) { player.stepChapter(forward: false) }
+        add("nextChapter", "Next Chapter", "chevron.forward.to.line", { !player.chapters.isEmpty }, nil) { player.stepChapter(forward: true) }
         add("shuffle", "Shuffle", "shuffle", { player.queue.files.count > 1 }, { player.queue.isShuffling }) { player.toggleShuffle() }
         add("repeat", "Repeat", "repeat", { true }, { player.queue.repeats != .off }) { player.cycleRepeat() }
         add("stopAfter", "Stop After This Song", "stop.circle", { hasMedia }, { player.queue.stopsAfter }) { player.toggleStopAfter() }
-        add("slower", "Slower", "tortoise", { hasMedia }, { false }) { player.stepSpeed(faster: false) }
-        add("faster", "Faster", "hare", { hasMedia }, { false }) { player.stepSpeed(faster: true) }
+        add("slower", "Slower", "tortoise", { hasMedia }, nil) { player.stepSpeed(faster: false) }
+        add("faster", "Faster", "hare", { hasMedia }, nil) { player.stepSpeed(faster: true) }
         add("queue", "Queue", "list.bullet", { hasMedia }, { isShown(.queue) }) { show(.queue) }
         add("lyrics", "Lyrics", "quote.bubble", { hasMedia && !isVideo }, { isShown(.lyrics) }) { show(.lyrics) }
         add("nowPlaying", "Now Playing", "play.rectangle", { hasMedia }, { root?.isShowingPlayer ?? false }) { root?.togglePlayer() }
@@ -57,12 +57,12 @@ enum PlayerPart {
             root?.showPlayer()
             root?.view.window?.toggleFullScreen(nil)
         }
-        add("share", "Share…", "square.and.arrow.up", { hasMedia }, { false }) { Actions.share(from: nil) }
-        add("openFileLocation", "Show in Finder", "folder", { player.now.map { !$0.path.contains("://") } ?? false }, { false }) { Actions.showInFinder() }
-        add("mediaInformation", "Media Information", "info.circle", { hasMedia }, { false }) { MediaInformation.show() }
-        add("console", "Advanced Console", "terminal", { player.engine != nil }, { false }) { ConsoleWindow.show() }
+        add("share", "Share…", "square.and.arrow.up", { hasMedia }, nil) { Actions.share(from: nil) }
+        add("openFileLocation", "Show in Finder", "folder", { player.now.map { !$0.path.contains("://") } ?? false }, nil) { Actions.showInFinder() }
+        add("mediaInformation", "Media Information", "info.circle", { hasMedia }, nil) { MediaInformation.show() }
+        add("console", "Advanced Console", "terminal", { player.engine != nil }, nil) { ConsoleWindow.show() }
         // Its name among the playback buttons.
-        add("open", "Open…", "folder", { true }, { false }) { Actions.open() }
+        add("open", "Open…", "folder", { true }, nil) { Actions.open() }
     }
 
     private static func isShown(_ panel: NowPlayingViewController.Panel) -> Bool { PopOut.shared.isShown ? PopOut.shared.drawer == panel : root?.panel == panel }
@@ -72,23 +72,23 @@ enum PlayerPart {
     }
 
     private static func sound() {
-        add("volumeUp", "Volume Up", "speaker.plus", { true }, { false }) { player.nudgeVolume(up: true) }
-        add("volumeDown", "Volume Down", "speaker.minus", { true }, { false }) { player.nudgeVolume(up: false) }
+        add("volumeUp", "Volume Up", "speaker.plus", { true }, nil) { player.nudgeVolume(up: true) }
+        add("volumeDown", "Volume Down", "speaker.minus", { true }, nil) { player.nudgeVolume(up: false) }
         add("mute", "Mute", "speaker.slash", { true }, { player.isMuted }) { player.toggleMute() }
         // For the settings' own reset: the equaliser is kept in a file of its own.
-        add("sound.reset", "Reset Equaliser", "slider.vertical.3", { true }, { false }) { Sound.shared.setOn(false) }
+        add("sound.reset", "Reset Equaliser", "slider.vertical.3", { true }, nil) { Sound.shared.setOn(false) }
         add("equaliser", "Equaliser", "slider.vertical.3", { true }, { EqualiserWindow.isShown }) { EqualiserWindow.toggle() }
         add("cast", "Play On…", "tv.badge.wifi", { player.castsTo != nil || Casting.can(player.now?.path) }, { player.castsTo != nil }) { CastMenu().popUp() }
     }
 
     private static func video() {
-        add("snapshot", "Take Snapshot…", "camera", { isVideo }, { false }) { Actions.savePicture() }
-        add("copySnapshot", "Copy Snapshot", "camera.on.rectangle", { isVideo }, { false }) { Picture.shared.copyPicture() }
+        add("snapshot", "Take Snapshot…", "camera", { isVideo }, nil) { Actions.savePicture() }
+        add("copySnapshot", "Copy Snapshot", "camera.on.rectangle", { isVideo }, nil) { Picture.shared.copyPicture() }
         add("zoom", "Zoom to Fill", "arrow.up.left.and.down.right.magnifyingglass", { isVideo }, { Picture.shared.fills }) { Picture.shared.setFit(fills: !Picture.shared.fills) }
-        add("rotate", "Rotate Clockwise", "rotate.right", { isVideo }, { false }) { Picture.shared.rotate() }
-        add("nextFrame", "Next Frame", "forward.frame", { isVideo }, { false }) { Picture.shared.stepFrame(forward: true) }
-        add("previousFrame", "Previous Frame", "backward.frame", { isVideo }, { false }) { Picture.shared.stepFrame(forward: false) }
-        add("skipIntro", "Skip Intro", "forward.end.alt", { player.offersSkip }, { false }) { player.skipIntro() }
+        add("rotate", "Rotate Clockwise", "rotate.right", { isVideo }, nil) { Picture.shared.rotate() }
+        add("nextFrame", "Next Frame", "forward.frame", { isVideo }, nil) { Picture.shared.stepFrame(forward: true) }
+        add("previousFrame", "Previous Frame", "backward.frame", { isVideo }, nil) { Picture.shared.stepFrame(forward: false) }
+        add("skipIntro", "Skip Intro", "forward.end.alt", { player.offersSkip }, nil) { player.skipIntro() }
         add("videoAdjustments", "Video Adjustments", "slider.horizontal.below.rectangle", { isVideo }, { VideoAdjustments.isShown || isShown(.video) }) {
             // The small player has no side.
             if PopOut.shared.isShown || VideoAdjustments.isShown { VideoAdjustments.toggle() } else { show(.video) }
@@ -100,7 +100,7 @@ enum PlayerPart {
             ("lookCloser", "Zoom In", "plus.magnifyingglass", { look.widen(-step) }), ("lookWider", "Zoom Out", "minus.magnifyingglass", { look.widen(step) }),
             ("resetView", "Reset View", "scope", { look.reset() }),
         ]
-        for (id, title, name, run) in turns { add(id, title, name, { look.isOn }, { false }, run) }
+        for (id, title, name, run) in turns { add(id, title, name, { look.isOn }, nil, run) }
     }
 
     private static func looks() {

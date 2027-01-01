@@ -61,7 +61,10 @@ final class SignInSheet: NSViewController, WKNavigationDelegate, WKUIDelegate {
         let cancel = ActionButton(title: "Cancel", image: nil) { [weak self] in self?.close() }
         cancel.bezelStyle = .push
         cancel.keyEquivalent = "\u{1b}"
-        view.add(title, content, cancel)
+        let logo = NSImageView(image: ServiceLogo.image(service.rawValue, 24) ?? NSImage())
+        logo.setAccessibilityElement(false)
+        view.add(logo, title, content, cancel)
+        activate(logo.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20), logo.centerYAnchor.constraint(equalTo: title.centerYAnchor))
         content.add(web, status)
         web.fill(content)
         status.fill(content)
@@ -70,7 +73,7 @@ final class SignInSheet: NSViewController, WKNavigationDelegate, WKUIDelegate {
         // The pages are tall, but the sheet stays within a small window.
         let room = (RootViewController.current?.view.window?.frame.height ?? 700) - 60
         activate(view.widthAnchor.constraint(equalToConstant: 560), view.heightAnchor.constraint(equalToConstant: min(660, max(440, room))),
-                 title.topAnchor.constraint(equalTo: view.topAnchor, constant: 16), title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+                 title.topAnchor.constraint(equalTo: view.topAnchor, constant: 16), title.leadingAnchor.constraint(equalTo: logo.trailingAnchor, constant: 8),
                  content.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12), content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                  content.trailingAnchor.constraint(equalTo: view.trailingAnchor), content.bottomAnchor.constraint(equalTo: cancel.topAnchor, constant: -12),
                  cancel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20), cancel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16))

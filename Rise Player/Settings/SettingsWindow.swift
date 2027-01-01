@@ -1,18 +1,18 @@
 import AppKit
 
-/// The Settings window: panes down the side, as in System Settings, with a search over all of them.
+/// The Settings window: a tab for each pane across its top, and as tall as the pane that is open.
 @MainActor
 enum SettingsWindow {
     static let lastPane = "Settings.LastPane"
+    private static let width: CGFloat = 680
     private(set) static var window: NSWindow?
-    private static var split: SettingsSplit?
+    private static var tabs: SettingsTabs?
 
     static func show() { show(nil) }
 
     static func show(_ pane: SettingsPane?, row: String? = nil) {
         make()
-        let last = SettingsPane(rawValue: Settings.shared.string(lastPane)) ?? .general
-        if let pane = pane ?? (split?.pane == nil ? last : nil) { split?.show(pane, row: row) }
+        if let pane { tabs?.show(pane, row: row) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -21,30 +21,40 @@ enum SettingsWindow {
     @discardableResult
     static func make() -> NSWindow {
         if let window { return window }
-        let split = SettingsSplit()
-        self.split = split
-        let made = NSWindow(contentViewController: split)
-        made.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        made.toolbar = NSToolbar(identifier: "Settings")
-        made.toolbar?.allowsUserCustomization = false
-        made.toolbarStyle = .unified
+        let tabs = SettingsTabs()
+        self.tabs = tabs
+        let made = NSWindow(contentViewController: tabs)
+        made.styleMask = [.titled, .closable]
+        made.toolbar = tabs.toolbar
+        made.toolbarStyle = .preference
         made.isReleasedWhenClosed = false
         made.tabbingMode = .disallowed
         made.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-        made.minSize = NSSize(width: 660, height: 440)
-        made.setContentSize(NSSize(width: 820, height: 640))
         made.center()
         made.setFrameAutosaveName("Settings")
         window = made
+        tabs.fit = { fit($0, animated: made.isVisible) }
+        tabs.show(SettingsPane(kept: Settings.shared.string(lastPane)) ?? .general)
         return made
+    }
+
+    /// Makes the window as tall as its pane, as far as the screen allows with some room around it. Its top stays where it is.
+    private static func fit(_ height: CGFloat, animated: Bool) {
+        guard let window else { return }
+        let room = (window.screen ?? NSScreen.main)?.visibleFrame
+        let most = ((room?.height ?? 900) * 0.88).rounded() - (window.frame.height - window.contentLayoutRect.height)
+        let size = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: width, height: min(max(height, 160), most))).size
+        var frame = NSRect(x: window.frame.midX - size.width / 2, y: window.frame.maxY - size.height, width: size.width, height: size.height)
+        if window.screen != nil, let room { frame.origin.y = max(frame.minY, room.minY) }
+        guard frame.integral != window.frame.integral else { return }
+        if animated, Motion.isOn { Motion.run(0.2, { window.animator().setFrame(frame, display: true) }) } else { window.setFrame(frame, display: true) }
     }
 
     /// Where a question about the settings is asked: over their window, or over the one with them at its side.
     static var host: NSWindow? { window?.isVisible == true ? window : RootViewController.current?.view.window ?? window }
 
-    static func open(_ pane: SettingsPane, row: String? = nil) { split?.show(pane, row: row) }
+    static func open(_ pane: SettingsPane, row: String? = nil) { tabs?.show(pane, row: row) }
     static func remember(_ pane: SettingsPane) { Settings.shared.set(lastPane, pane.rawValue) }
-    static func search(_ text: String) -> [(pane: SettingsPane, title: String)] { split?.find(text) ?? [] }
 }
 
 /// What other parts of the app put in a pane after its own groups, such as the list of extensions. Made again
@@ -62,160 +72,147 @@ enum SettingsExtras {
     }
 }
 
-final class SettingsSplit: NSSplitViewController {
-    private let side = SettingsSidebar()
-    private let holder = NSViewController()
+/// What the Settings window has in it: the panes as tabs in the toolbar, and a way back from the pages that open from their rows.
+final class SettingsTabs: NSViewController, NSToolbarDelegate, SettingsHost {
+    private let holder = NSView()
+    private let head = NSView()
+    private let heading = label("", 13, .semibold)
+    private var back: ActionButton!
+    private var form: SettingsForm?
     private(set) var pane: SettingsPane?
+    private static let headHeight: CGFloat = 40
+    private var headSize: NSLayoutConstraint!
+    /// Told how much room the open pane wants.
+    var fit: (CGFloat) -> Void = { _ in }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        holder.view = NSView()
-        let sidebar = NSSplitViewItem(sidebarWithViewController: side)
-        sidebar.canCollapse = false
-        sidebar.minimumThickness = 226
-        sidebar.maximumThickness = 260
-        let main = NSSplitViewItem(viewController: holder)
-        main.minimumThickness = 430
-        addSplitViewItem(sidebar)
-        addSplitViewItem(main)
-        side.chosen = { [weak self] pane, row in self?.show(pane, row: row) }
-        side.find = { [weak self] in self?.find($0) ?? [] }
+    private(set) lazy var toolbar: NSToolbar = {
+        let bar = NSToolbar(identifier: "SettingsTabs")
+        bar.allowsUserCustomization = false
+        bar.displayMode = .iconAndLabel
+        bar.delegate = self
+        return bar
+    }()
+
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 680, height: 480))
+        back = ActionButton(title: "", image: symbol("chevron.left", 12, .semibold)) { [weak self] in self?.goBack() }
+        back.imagePosition = .imageLeading
+        back.bezelStyle = .push
+        heading.setAccessibilityRole(.init(rawValue: "AXHeading"))
+        head.add(back, heading)
+        view.add(head, holder)
+        headSize = head.heightAnchor.constraint(equalToConstant: 0)
+        activate(head.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), head.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                 head.trailingAnchor.constraint(equalTo: view.trailingAnchor), headSize,
+                 back.leadingAnchor.constraint(equalTo: head.leadingAnchor, constant: 20), back.bottomAnchor.constraint(equalTo: head.bottomAnchor, constant: -4),
+                 heading.centerXAnchor.constraint(equalTo: head.centerXAnchor), heading.centerYAnchor.constraint(equalTo: back.centerYAnchor),
+                 holder.topAnchor.constraint(equalTo: head.bottomAnchor), holder.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                 holder.trailingAnchor.constraint(equalTo: view.trailingAnchor), holder.bottomAnchor.constraint(equalTo: view.bottomAnchor))
     }
 
+    // MARK: The tabs
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { SettingsPane.shown.map { .init($0.rawValue) } }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard let pane = SettingsPane(rawValue: id.rawValue) else { return nil }
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil)
+        item.label = pane.title
+        item.target = self
+        item.action = #selector(choose)
+        return item
+    }
+
+    @objc private func choose(_ item: NSToolbarItem) { SettingsPane(rawValue: item.itemIdentifier.rawValue).map { show($0) } }
+
+    func goBack() { if let parent = pane?.parent { show(parent) } }
+
+    /// Escape closes the window, as in other apps.
+    override func cancelOperation(_ sender: Any?) { view.window?.performClose(sender) }
+
+    // MARK: The panes
+
+    /// `row` is its title, or that of a group.
     func show(_ pane: SettingsPane, row: String? = nil) {
         _ = view
+        let pane = row.map(pane.holding) ?? pane
         if self.pane != pane {
+            let old = self.pane
             self.pane = pane
-            for old in holder.children {
-                old.view.removeFromSuperview()
-                old.removeFromParent()
-            }
-            let form = SettingsForm(pane.groups() + SettingsExtras.groups(pane), footer: SettingsReset.footer(pane))
-            holder.addChild(form)
-            holder.view.add(form.view)
-            form.view.fill(holder.view)
+            form?.view.removeFromSuperview()
+            form?.removeFromParent()
+            let made = SettingsForm(pane.groups() + SettingsExtras.groups(pane), footer: SettingsReset.footer(pane))
+            form = made
+            addChild(made)
+            holder.add(made.view)
+            made.view.fill(holder)
             SettingsWindow.remember(pane)
+            headSize.constant = pane.parent == nil ? 0 : Self.headHeight
+            head.isHidden = pane.parent == nil
+            heading.stringValue = pane.title
+            back.title = pane.parent?.title ?? ""
+            back.setAccessibilityLabel("Back to \(back.title)")
+            // It is told in the middle of a layout.
+            made.resized = { [weak self] in DispatchQueue.main.async { self?.measure() } }
+            measure()
+            if old?.parent == pane || pane.parent == old { Motion.slideIn(made.view, by: CGVector(dx: pane.parent == nil ? -24 : 24, dy: 0)) } else { Motion.appear(made.view) }
         }
-        side.select(pane)
-        view.window?.title = pane.title
-        if let row { (holder.children.first as? SettingsForm)?.reveal(row) }
+        toolbar.selectedItemIdentifier = .init((pane.parent ?? pane).rawValue)
+        view.window?.title = (pane.parent ?? pane).title
+        if let row { form?.reveal(row) }
     }
 
+    private func measure() { if let form { fit(form.height + headSize.constant) } }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        if let pane { view.window?.title = (pane.parent ?? pane).title }
+    }
+}
+
+/// Finds settings by what is typed in the Help menu, where macOS looks through the menus as well.
+@MainActor
+final class SettingsSearch: NSObject, NSUserInterfaceItemSearching {
+    static let shared = SettingsSearch()
+    private final class Found: NSObject {
+        let pane: SettingsPane, title: String
+        init(_ pane: SettingsPane, _ title: String) { (self.pane, self.title) = (pane, title) }
+    }
+
+    func start() { NSApp.registerUserInterfaceItemSearchHandler(self) }
+
     /// The core finds them from inexact words.
-    func find(_ text: String) -> [(pane: SettingsPane, title: String)] {
-        let all = SettingsPane.shown.flatMap { pane in
+    static func find(_ text: String) -> [(pane: SettingsPane, title: String)] {
+        let all = SettingsPane.allCases.flatMap { pane in
             (pane.groups() + SettingsExtras.groups(pane)).flatMap { group in
                 group.rows.filter { !$0.title.isEmpty && $0.isShown() }.map { (pane, $0, group.title) }
             }
         }
         let entries = all.map { pane, row, group in
-            ["title": row.title, "details": row.details + " " + row.words, "section": pane.title + " " + group] as JSON
+            ["title": row.title, "details": row.details + " " + row.words, "section": pane.path + " " + group] as JSON
         }
         let found = (try? Core.call("settings.search", ["query": text, "entries": entries, "limit": 30])).flatMap(Core.object) as? [NSNumber] ?? []
         return found.map(\.intValue).filter(all.indices.contains).map { (all[$0].0, all[$0].1.title) }
     }
-}
 
-final class SettingsSidebar: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
-    private let field = NSSearchField()
-    private let table = NSTableView()
-    private let nothing = label("No settings found", 12, .regular, .secondaryLabelColor)
-    private var results: [(pane: SettingsPane, title: String)]?
-    private var pane: SettingsPane?
-    private var isSelecting = false
-    private var panes: [SettingsPane] = []
-    var chosen: (SettingsPane, String?) -> Void = { _, _ in }
-    var find: (String) -> [(pane: SettingsPane, title: String)] = { _ in [] }
-
-    override func loadView() {
-        view = NSView()
-        field.placeholderString = "Search settings"
-        field.setAccessibilityLabel("Search settings")
-        field.delegate = self
-        field.sendsSearchStringImmediately = true
-        table.style = .sourceList
-        table.headerView = nil
-        table.backgroundColor = .clear
-        table.addTableColumn(NSTableColumn(identifier: .init("main")))
-        table.dataSource = self
-        table.delegate = self
-        table.setAccessibilityLabel("Settings")
-        let scroll = NSScrollView()
-        scroll.documentView = table
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        nothing.isHidden = true
-        view.add(field, scroll, nothing)
-        let area = view.safeAreaLayoutGuide
-        activate(field.topAnchor.constraint(equalTo: area.topAnchor, constant: 4), field.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
-                 field.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10), scroll.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 8),
-                 scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                 scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor), nothing.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                 nothing.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 24))
-        panes = SettingsPane.shown
-        table.reloadData()
-    }
-
-    func select(_ pane: SettingsPane) {
-        self.pane = pane
-        guard isViewLoaded, results == nil else { return }
-        isSelecting = true
-        defer { isSelecting = false }
-        if panes != SettingsPane.shown {
-            panes = SettingsPane.shown
-            table.reloadData()
-        }
-        if let index = panes.firstIndex(of: pane) { table.selectRowIndexes([index], byExtendingSelection: false) } else { table.deselectAll(nil) }
-    }
-
-    func search(_ text: String) {
+    nonisolated func searchForItems(withSearch text: String, resultLimit: Int, matchedItemHandler handle: @escaping ([Any]) -> Void) {
         let text = text.trimmingCharacters(in: .whitespaces)
-        results = text.isEmpty ? nil : find(text)
-        nothing.isHidden = results?.isEmpty != true
-        isSelecting = true
-        table.reloadData()
-        isSelecting = false
-        if results == nil, let pane { select(pane) }
+        guard text.count > 1 else { return handle([]) }
+        // macOS asks from a thread of its own.
+        DispatchQueue.main.async { MainActor.assumeIsolated { handle(Self.find(text).prefix(resultLimit).map { Found($0.pane, $0.title) }) } }
     }
 
-    func controlTextDidChange(_ obj: Notification) { search(field.stringValue) }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        switch commandSelector {
-        case #selector(NSResponder.moveDown(_:)):
-            view.window?.makeFirstResponder(table)
-            if table.selectedRow < 0 { table.selectRowIndexes([0], byExtendingSelection: false) }
-            return true
-        case #selector(NSResponder.insertNewline(_:)) where results?.isEmpty == false:
-            table.selectRowIndexes([0], byExtendingSelection: false)
-            return true
-        default: return false
-        }
+    nonisolated func localizedTitles(forItem item: Any) -> [String] {
+        guard let found = item as? Found else { return [] }
+        return ["Settings", found.title]
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { results?.count ?? panes.count }
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { results == nil ? 30 : 40 }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cell = NSTableCellView()
-        let shown = results?[row]
-        let of = shown?.pane ?? panes[row]
-        let title = label(shown?.title ?? of.title)
-        let picture = NSImageView(image: symbol(of.symbol, 14))
-        picture.size(20, nil)
-        cell.textField = title
-        cell.imageView = picture
-        var words: NSView = title
-        if shown != nil { words = stack(.vertical, 1, [title, label(of.title, 11, .regular, .secondaryLabelColor)]) }
-        cell.add(picture, words)
-        activate(picture.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2), picture.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                 words.leadingAnchor.constraint(equalTo: picture.trailingAnchor, constant: 7), words.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                 words.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4))
-        return cell
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !isSelecting, table.selectedRow >= 0 else { return }
-        if let results { chosen(results[table.selectedRow].pane, results[table.selectedRow].title) } else { chosen(panes[table.selectedRow], nil) }
+    nonisolated func performAction(forItem item: Any) {
+        guard let found = item as? Found else { return }
+        let (pane, title) = (found.pane, found.title)
+        DispatchQueue.main.async { MainActor.assumeIsolated { SettingsWindow.show(pane, row: title) } }
     }
 }

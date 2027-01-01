@@ -100,9 +100,9 @@ enum SidebarLayout {
 /// The pictures of the pages: symbols, or the coloured ones for whoever likes those.
 @MainActor
 enum SidebarIcon {
-    private static let symbols = ["home": "house", "explore": "globe", "search": "magnifyingglass", "playlists": "music.note.list", "songs": "music.note", "albums": "square.stack",
+    private static let symbols = ["home": "house", "explore": "safari", "search": "magnifyingglass", "playlists": "music.note.list", "songs": "music.note", "albums": "square.stack",
                                   "artists": "music.microphone", "videos": "film", "devices": "externaldrive", "cd": "opticaldisc", "dvd": "opticaldisc", "favourites": "star",
-                                  "settings": "gearshape", "group:devices": "externaldrive", "group:library": "books.vertical", "group:music": "music.note.house", "group:videos": "film.stack"]
+                                  "settings": "gearshape", "profile": "person.crop.circle", "group:devices": "externaldrive", "group:library": "books.vertical", "group:music": "music.note", "group:videos": "film.stack"]
     private static var kept: [String: NSImage] = [:]
 
     static func symbolName(_ id: String) -> String { symbols[id] ?? "folder" }
@@ -110,8 +110,34 @@ enum SidebarIcon {
     static func colourful(_ id: String) -> NSImage? {
         let name = ["group:devices": "devices", "group:library": "library", "group:music": "music", "group:videos": "videolibrary"][id] ?? (id.hasPrefix("added:") ? "group" : id)
         guard !name.isEmpty else { return nil }
+        if name == "explore", ExploreSource.shared.shown.count == 1 { return ExploreSource.shared.shown == [.spotify] ? picture("explore-spotify") : appleExplore }
+        return picture(name)
+    }
+
+    /// Black or white, as Apple Music's is, so there is one for each look.
+    private static let appleExplore: NSImage? = {
+        guard let light = picture("explore-apple-music-light"), let dark = picture("explore-apple-music-dark") else { return nil }
+        return NSImage(size: light.size, flipped: false) { bounds in
+            (NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light).draw(in: bounds)
+            return true
+        }
+    }()
+
+    private static func picture(_ name: String) -> NSImage? {
         if let known = kept[name] { return known }
-        let made = Bundle.main.url(forResource: name, withExtension: "svg").flatMap(NSImage.init(contentsOf:))
+        let made = autoreleasepool { () -> NSImage? in
+            guard let drawing = Bundle.main.url(forResource: name, withExtension: "svg").flatMap(NSImage.init(contentsOf:)), drawing.size.width > 0 else { return nil }
+            // As pixels, as what it is drawn from takes many times more. None is shown larger than this.
+            let scale = 144 / max(drawing.size.width, drawing.size.height), size = NSSize(width: drawing.size.width * scale, height: drawing.size.height * scale)
+            let made = NSImage.shared(Int(size.width.rounded()), Int(size.height.rounded())) { canvas in
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
+                drawing.draw(in: NSRect(origin: .zero, size: size))
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            made?.size = drawing.size
+            return made
+        }
         kept[name] = made
         return made
     }

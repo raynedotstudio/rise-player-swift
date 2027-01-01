@@ -44,10 +44,10 @@ final class WelcomeSteps: NSViewController {
         }
         var steps = [
             Step(title: "Choose Your Music and Video Folders", details: "Songs and videos stay where they are.") {
-                Array(LibrarySettings.groups.prefix(1)).map { SettingsGroup("", $0.rows) }
+                [SettingsGroup("", Array(LibrarySettings.groups[0].rows.prefix(1)))]
             },
             Step(title: "Personalise", details: "") {
-                [SettingsGroup("", [themes] + find(.appearance, ["Player.AccentColour", "Hub.Material"]))]
+                [SettingsGroup("", [themes] + find(.personalise, ["Player.AccentColour", "Hub.Material"]))]
             },
             Step(title: "Playback", details: "") {
                 [SettingsGroup("", find(.playback, ["Player.Crossfade.Enabled", "Player.SmartVolume"]))]

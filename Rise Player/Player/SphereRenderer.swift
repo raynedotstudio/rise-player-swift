@@ -12,13 +12,15 @@ final class SphereRenderer {
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
     private var texture: MTLTexture?
+    /// The size of the film itself, as the lines between the sides of a cube are counted in its pixels.
+    private var film = NSSize.zero
     private var drawn: LookAround.View?
 
     // The projections are those of mpv360 by Kacper Michajłow (MIT licence), put in Metal's words.
     private static let shader = """
     #include <metal_stdlib>
     using namespace metal;
-    struct View { float yaw, pitch, fov, aspect; int layout; };
+    struct View { float yaw, pitch, fov, aspect; float2 film; int layout; };
     struct Corner { float4 at [[position]]; float2 uv; };
     vertex Corner corner(uint id [[vertex_id]]) {
         float2 p = float2(id == 1 ? 3 : -1, id == 2 ? 3 : -1);
@@ -43,7 +45,7 @@ final class SphereRenderer {
         float cp = cos(view.pitch), sp = sin(view.pitch), cy = cos(view.yaw), sy = sin(view.yaw);
         d = float3(d.x, d.y * cp - d.z * sp, d.y * sp + d.z * cp);
         d = float3(d.x * cy + d.z * sy, d.y, -d.x * sy + d.z * cy);
-        float2 size = float2(film.get_width(), film.get_height()), edge = 0.5 / size, at = round_the_world(d);
+        float2 size = view.film, edge = 0.5 / size, at = round_the_world(d);
         switch (view.layout) {
         case 1: at.y = clamp(at.y * 0.5, edge.y, 0.5 - edge.y); break;
         case 2: at.x = clamp(at.x * 0.5, edge.x, 0.5 - edge.x); break;
@@ -76,14 +78,15 @@ final class SphereRenderer {
         layer.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
     }
 
-    func show(_ surface: IOSurface) {
+    func show(_ surface: IOSurface, of film: NSSize) {
+        self.film = film
         let shape = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: surface.width, height: surface.height, mipmapped: false)
         shape.usage = .shaderRead
         texture = device.makeTexture(descriptor: shape, iosurface: surface, plane: 0)
         drawn = nil
     }
 
-    private struct Uniforms { var yaw, pitch, fov, aspect: Float; var layout: Int32 }
+    private struct Uniforms { var yaw, pitch, fov, aspect: Float; var film: SIMD2<Float>; var layout: Int32 }
 
     /// Draws again when the picture or the view is another.
     func draw(_ view: LookAround.View, size: NSSize) {
@@ -104,7 +107,7 @@ final class SphereRenderer {
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         let turn = { (degrees: Double) in Float(degrees * .pi / 180) }
         var uniforms = Uniforms(yaw: turn(view.yaw), pitch: turn(view.pitch), fov: turn(view.fov), aspect: Float(target.width) / Float(target.height),
-                                layout: Int32(LookAround.layouts.firstIndex { $0.0 == view.layout } ?? 0))
+                                film: SIMD2(Float(max(self.film.width, 1)), Float(max(self.film.height, 1))), layout: Int32(LookAround.layouts.firstIndex { $0.0 == view.layout } ?? 0))
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentTexture(film, index: 0)

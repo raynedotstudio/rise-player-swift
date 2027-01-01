@@ -17,6 +17,7 @@ final class TrackCard: NSView {
 
     init() {
         super.init(frame: .zero)
+        cover.pictureSize = .large
         wantsLayer = true
         let inside = NSView(), words = stack(.vertical, 3, [title, album, artist, device])
         words.detachesHiddenViews = true
@@ -52,7 +53,7 @@ final class TrackCard: NSView {
         album.isHidden = now.album.isEmpty
         artist.stringValue = now.artist
         artist.isHidden = now.artist.isEmpty
-        cover.show(now.path, large: true)
+        cover.show(now.path)
         logos.show(Library.shared.recent()?.rows(for: [now.path]).first?.source ?? 0)
         setAccessibilityLabel(["Now playing", now.title, now.album, now.artist].filter { !$0.isEmpty }.joined(separator: ", "))
     }

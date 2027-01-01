@@ -136,7 +136,7 @@ final class VideoView: NSView {
         // The whole of the film is needed, though only a part of it is seen.
         let film = Player.shared.videoSize
         let shrink = min(4096 / max(film.width, 1), 1)
-        screen.draw(width: Int(film.width * shrink) / 16 * 16, height: Int(film.height * shrink)) { [weak self] surface in self?.sphere?.show(surface) }
+        screen.draw(width: Int(film.width * shrink) / 16 * 16, height: Int(film.height * shrink)) { [weak self] surface in self?.sphere?.show(surface, of: film) }
         sphere?.draw(view, size: size)
     }
 }

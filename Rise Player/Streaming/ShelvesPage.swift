@@ -20,6 +20,17 @@ struct OnlineShelf {
     var items: [GridItem]
     /// Opens the rest.
     var more: (() -> Void)?
+    /// The places the items have in the whole list, when only some of it shows.
+    var places: [Int]?
+
+    /// Those of it that are looked for.
+    @MainActor
+    func sifted(_ wanted: Wanted) -> OnlineShelf {
+        let found = items.indices.filter { wanted.fits(items[$0]) }
+        var made = self
+        (made.items, made.places, made.more) = (found.map { items[$0] }, found, nil)
+        return made
+    }
 
     @MainActor
     init(_ section: OnlineSection) {
@@ -41,10 +52,16 @@ struct OnlineShelf {
 }
 
 /// A page of shelves under a header, for what the services have.
-class ShelvesPage: PageViewController, NSCollectionViewDataSource, NSCollectionViewDelegate {
+class ShelvesPage: PageViewController, Finds, NSCollectionViewDataSource, NSCollectionViewDelegate {
     private let grid = ShelfGrid()
     let scroll = NSScrollView()
     private(set) var shelves: [OnlineShelf] = []
+    /// All there is, while only some of it shows.
+    private var whole: [OnlineShelf] = []
+    private var nothing: NSView?
+    private var wanted = Wanted()
+    private var before: CGFloat?
+    var findsIn: String? { nil }
     private var empty: NSView?
     private var header = NSView()
     private var headerHeight: CGFloat = 0
@@ -60,7 +77,7 @@ class ShelvesPage: PageViewController, NSCollectionViewDataSource, NSCollectionV
     override var bottomInset: CGFloat { didSet { scroll.contentInsets.bottom = bottomInset } }
 
     override var offset: CGFloat {
-        get { scroll.contentView.bounds.minY }
+        get { before ?? scroll.contentView.bounds.minY }
         set { pending = newValue }
     }
 
@@ -98,19 +115,36 @@ class ShelvesPage: PageViewController, NSCollectionViewDataSource, NSCollectionV
         wheel.controlSize = .regular
         wheel.isDisplayedWhenStopped = false
         view.add(scroll, wheel)
-        activate(scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        activate(scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                  scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                 wheel.centerXAnchor.constraint(equalTo: scroll.centerXAnchor), wheel.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset + headerHeight + 60))
+                 wheel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor), wheel.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset + headerHeight + 60))
         if isWorking { wheel.startAnimation(nil) }
         guard let pageHeader else { return }
         view.add(pageHeader)
-        activate(pageHeader.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), pageHeader.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+        activate(pageHeader.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), pageHeader.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
                  pageHeader.topAnchor.constraint(equalTo: view.topAnchor), pageHeader.heightAnchor.constraint(equalToConstant: 240))
         pageHeader.resized = { [weak self] in self?.inset() }
         scroll.contentView.postsBoundsChangedNotifications = true
         scrolling = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { if let self { self.pageHeader?.scrolled(self.scroll.contentView.bounds.minY + self.scroll.contentInsets.top) } }
         }
+    }
+
+    /// What the sidebars cover of it. Its rows go on under them.
+    private var sides = ScrollingPage.Sides()
+    private var headerSides: [NSLayoutConstraint] = []
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let safe = view.safeAreaInsets, now = ScrollingPage.Sides(left: safe.left, right: safe.right)
+        guard now != sides else { return }
+        sides = now
+        scroll.scrollerInsets.right = now.right
+        if headerSides.count == 2 {
+            headerSides[0].constant = now.left
+            headerSides[1].constant = -now.right
+        }
+        grid.collectionViewLayout?.invalidateLayout()
     }
 
     deinit { scrolling.map(NotificationCenter.default.removeObserver) }
@@ -137,7 +171,10 @@ class ShelvesPage: PageViewController, NSCollectionViewDataSource, NSCollectionV
             layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(max(headerHeight, 1))), elementKind: Self.top, alignment: .top)]
         return NSCollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
             guard let self, self.shelves.indices.contains(index) else { return Self.layout(OnlineShelf(nil, .list, []), 400) }
-            return Self.layout(self.shelves[index], environment.container.effectiveContentSize.width - 48)
+            let made = Self.layout(self.shelves[index], environment.container.effectiveContentSize.width - 48 - self.sides.left - self.sides.right)
+            made.contentInsets.leading += self.sides.left
+            made.contentInsets.trailing += self.sides.right
+            return made
         }, configuration: configuration)
     }
 
@@ -181,17 +218,36 @@ class ShelvesPage: PageViewController, NSCollectionViewDataSource, NSCollectionV
     }
 
     func show(_ shelves: [OnlineShelf], empty: @autoclosure () -> NSView?) {
-        let filled = shelves.filter { !$0.items.isEmpty }
+        whole = shelves.filter { !$0.items.isEmpty }
+        nothing = whole.isEmpty ? empty() : nil
+        lay()
+    }
+
+    func find(_ text: String) {
+        let new = Wanted(text)
+        guard new != wanted else { return }
+        let was = offset
+        if wanted.isEmpty { before = was }
+        wanted = new
+        lay()
+        if new.isEmpty { before = nil }
+        grid.layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: new.isEmpty ? was : min(scroll.contentView.bounds.minY, max(headerHeight - 120, 0) - scroll.contentInsets.top)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    private func lay() {
+        let filled = wanted.isEmpty ? whole : whole.map { $0.sifted(wanted) }.filter { !$0.items.isEmpty }
         self.shelves = filled.isEmpty ? [OnlineShelf(nil, .list, [])] : filled
-        self.empty?.removeFromSuperview()
-        self.empty = nil
+        empty?.removeFromSuperview()
+        empty = nil
         grid.collectionViewLayout?.invalidateLayout()
         grid.reloadData()
         if filled.isEmpty {
-            guard let made = empty() else { return }
-            self.empty = made
+            guard let made = nothing ?? (whole.isEmpty || wanted.isEmpty ? nil : noneFound()) else { return }
+            empty = made
             view.add(made)
-            activate(made.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), made.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            activate(made.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), made.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
                      made.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset + headerHeight), made.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -60))
         } else if pending > 0 {
             let to = pending
@@ -208,16 +264,20 @@ class ShelvesPage: PageViewController, NSCollectionViewDataSource, NSCollectionV
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
         let cell = collectionView.makeItem(withIdentifier: Self.cell, for: path) as! OnlineCell
         let shelf = shelves[path.section]
-        cell.show(shelf.items[path.item], shelf.style, number: path.item + 1)
+        cell.show(shelf.items[path.item], shelf.style, number: (shelf.places?[path.item] ?? path.item) + 1)
         return cell
     }
+
+    func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) { (item as? OnlineCell)?.card.wake() }
+    func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) { (item as? OnlineCell)?.card.rest() }
 
     func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: String, at path: IndexPath) -> NSView {
         let view = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: Self.head, for: path)
         view.subviews.forEach { $0.removeFromSuperview() }
         if kind == Self.top {
             view.add(header)
-            header.fill(view)
+            headerSides = [header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: sides.left), header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -sides.right)]
+            activate(headerSides[0], headerSides[1], header.topAnchor.constraint(equalTo: view.topAnchor), header.bottomAnchor.constraint(equalTo: view.bottomAnchor))
             return view
         }
         let shelf = shelves[path.section]
@@ -244,7 +304,7 @@ class ShelvesPage: PageViewController, NSCollectionViewDataSource, NSCollectionV
 
 /// A card, or a song of a list.
 final class OnlineCell: NSCollectionViewItem {
-    private let card = Card()
+    let card = Card()
     private let row = OnlineRow()
 
     override func loadView() {
@@ -283,6 +343,7 @@ final class OnlineRow: NSView {
 
     init() {
         super.init(frame: .zero)
+        cover.pictureSize = .row
         number.alignment = .right
         number.font = Typeface.digits(12, .regular)
         length.font = Typeface.digits(12, .regular)

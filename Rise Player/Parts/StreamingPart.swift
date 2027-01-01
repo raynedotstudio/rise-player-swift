@@ -22,6 +22,7 @@ enum StreamingPart {
         OnlineSearch.start = { await ServiceSearch.start() }
         addCommands()
         listen()
+        RecentNames.repair()
         // Without an account nothing of this is needed, and no client is made.
         guard Streaming.isOn, Streaming.hasKeptSessions else { return }
         open()
@@ -52,13 +53,14 @@ enum StreamingPart {
         Commands.add("streaming.explore", "Explore", "safari") { RootViewController.current?.go(.custom(ExplorePage.page)) }
         Menus.add(to: .go) { [ToolsPart.item("streaming.explore", "7")] }
         Menus.add(to: .playback) { Player.shared.online.service == .spotify ? [submenu("Play Spotify On", "hifispeaker", devices())] : [] }
-        Menus.addForEntries { OnlineLinks.items(for: $0) }
+        Menus.addForEntries(.share) { OnlineLinks.items(for: $0).share }
+        Menus.addForEntries(.more) { OnlineLinks.items(for: $0).open }
     }
 
     /// The devices of the listener that Spotify can play on.
     static func devices() -> [NSMenuItem] {
         let online = Player.shared.online
-        let items = online.devices.map { device in ActionItem(device.name, "hifispeaker", on: device.isActive) { online.play(on: device) } }
+        let items = online.devices.map { device in ActionItem(device.name, on: device.isActive) { online.play(on: device) } }
         if items.count > 1 { return items }
         let hint = NSMenuItem(title: "Open Spotify on another device to see it here", action: nil, keyEquivalent: "")
         hint.isEnabled = false
@@ -71,7 +73,9 @@ enum StreamingPart {
             center.addObserver(forName: name, object: nil, queue: .main) { note in MainActor.assumeIsolated { act(note) } }
         }
         on(.sessionChanged) { _ in
+            StreamingAccounts.forgetProfiles()
             StreamingAccounts.read()
+            RecentNames.repair()
             Task { await ExploreSource.shared.read() }
             Streaming.shared.putFirst()
             Streaming.shared.fuse()

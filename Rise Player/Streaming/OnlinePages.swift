@@ -10,12 +10,13 @@ class OnlineHeroPage: ShelvesPage {
 
     override func loadView() {
         let holder = NSView()
+        hero.isCompact = isBelow
         holder.add(hero)
         activate(hero.topAnchor.constraint(equalTo: holder.topAnchor), hero.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
                  hero.trailingAnchor.constraint(equalTo: holder.trailingAnchor), hero.bottomAnchor.constraint(equalTo: holder.bottomAnchor))
-        setHeader(holder, height: HeroView.height)
+        setHeader(holder, height: hero.height)
         super.loadView()
-        StickyBar.attach(hero, to: scroll, in: view)
+        if !isBelow { StickyBar.attach(hero, to: scroll, in: view) }
         // The page is made before it is in the window, whose light or dark can also change later.
         look = view.observe(\.effectiveAppearance) { [weak self] _, _ in MainActor.assumeIsolated { self?.paint() } }
         paint()
@@ -67,6 +68,7 @@ class OnlineHeroPage: ShelvesPage {
 final class OnlineListPage: OnlineHeroPage {
     private let item: OnlineItem
     private var tracks: [OnlineTrack] = []
+    override var findsIn: String? { item.kind == .album ? "Album" : "Playlist" }
     override var tintSetting: String { item.kind == .album ? "Look.AlbumTint" : "Look.PlaylistTint" }
 
     static func page(_ item: OnlineItem) -> CustomPage {
@@ -83,7 +85,7 @@ final class OnlineListPage: OnlineHeroPage {
     override func loadView() {
         let item = item
         var more: NSButton!, add: NSButton!
-        more = commandButton("More", "ellipsis") { Online.menu(item).drop(from: more) }
+        more = commandButton("More", "ellipsis") { Online.menu(item, onPage: true).drop(from: more) }
         add = commandButton("Add To", "plus") { [weak self] in
             Task {
                 guard let tracks = self?.tracks, !tracks.isEmpty else { return }
@@ -153,8 +155,10 @@ final class OnlineListPage: OnlineHeroPage {
         let single = OnlineItem(id: track.appleMusicId ?? track.spotifyId ?? track.trackId ?? "", title: track.title, subtitle: track.artist, artworkUrl: track.artworkUrl,
                                 externalUrl: Self.link(track), previewUrl: track.previewUrl, duration: track.duration, trackCount: 0, year: 0,
                                 kind: track.isVideo ? .musicVideo : .track, provider: service, album: track.album)
-        return GridItem(title: track.title, subtitle: artist + "\t" + length, art: item.kind == .album ? nil : track.artworkUrl ?? item.artworkUrl, symbol: "", open: play, play: play,
-                        menu: { Online.menu(single) })
+        var card = GridItem(title: track.title, subtitle: artist + "\t" + length, art: item.kind == .album ? nil : track.artworkUrl ?? item.artworkUrl, symbol: "", open: play, play: play,
+                            menu: { Online.menu(single) })
+        card.words = track.artist + "\n" + track.album
+        return card
     }
 
     private static func link(_ track: OnlineTrack) -> String? {
@@ -191,6 +195,7 @@ final class OnlineListPage: OnlineHeroPage {
 final class OnlineMorePage: ShelvesPage {
     private let cards: [GridItem]
     private let name: String
+    override var findsIn: String? { "List" }
 
     static func page(_ title: String, cards: [GridItem], key: String) -> CustomPage {
         CustomPage(id: "online.more." + key, title: title, symbol: "square.grid.2x2") { OnlineMorePage(title, cards) }

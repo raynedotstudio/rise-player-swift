@@ -14,8 +14,12 @@ enum SettingsReset {
 
     /// Those with a row in the pane, and what its sheets change.
     static func keys(_ pane: SettingsPane) -> [String] {
-        let own = pane.groups().flatMap(\.rows).flatMap(\.keys)
-        return pane == .controls ? own + ["Player.TransportLayout", "Player.TransportPreset", "Player.Shortcuts", "Player.ShortcutPreset"] : own
+        let own = pane.groups().flatMap(\.rows).flatMap(\.keys) + pane.pages.flatMap(keys)
+        return switch pane {
+        case .playback: own + ["Player.Shortcuts", "Player.ShortcutPreset"]
+        case .personalise: own + ["Player.TransportLayout", "Player.TransportPreset"]
+        default: own
+        }
     }
 
     static func reset(_ keys: [String]) {
@@ -37,7 +41,7 @@ enum SettingsReset {
     }
 
     static func askPane(_ pane: SettingsPane) {
-        ask("Reset \(pane.title) settings?", "This pane and the sheets it opens go back to their defaults. You can’t undo this.\n\nYour library folders, accounts, history and extensions are kept.") { reset(pane) }
+        ask("Reset \(pane.title) settings?", "These, and the pages and sheets they open, go back to their defaults. You can’t undo this.\n\nYour library folders, accounts, history and extensions are kept.") { reset(pane) }
     }
 
     static func ask(_ group: SettingsGroup) {

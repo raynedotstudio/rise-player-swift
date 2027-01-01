@@ -8,7 +8,7 @@ enum SettingsPart {
         // The second is its name among the playback buttons.
         for id in ["customiseControls", "customise"] { Commands.add(id, "Customise Playback Buttons…", "slider.horizontal.3") { ControlsEditor.show() } }
         Commands.add("shortcuts", "Keyboard Shortcuts…", "keyboard") {
-            SettingsWindow.show(.controls)
+            SettingsWindow.show(.playback)
             ShortcutsEditor.show()
         }
 
@@ -28,6 +28,6 @@ enum SettingsPart {
         let middle = NSMutableParagraphStyle()
         middle.alignment = .center
         words.addAttribute(.paragraphStyle, value: middle, range: NSRange(location: 0, length: words.length))
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: words])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: words, .applicationVersion: shownVersion(AboutSettings.version), .version: AboutSettings.version])
     }
 }

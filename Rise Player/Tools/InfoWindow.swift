@@ -326,15 +326,15 @@ private final class InfoHeader: NSView {
     func menu() -> NSMenu {
         let pasted = NSPasteboard.general
         let picture = pasted.data(forType: .png) ?? pasted.data(forType: .tiff)
-        let export = ActionItem("Export…", "square.and.arrow.up") { [weak self] in self?.export() }
-        let copy = ActionItem("Copy", "doc.on.doc") { [weak self] in
+        let export = ActionItem("Export…", Icon.export) { [weak self] in self?.export() }
+        let copy = ActionItem("Copy", Icon.copy) { [weak self] in
             guard let data = self?.artwork, let image = NSImage(data: data) else { return }
             pasted.clearContents()
             pasted.writeObjects([image])
         }
-        let paste = ActionItem("Paste", "doc.on.clipboard") { [weak self] in if let picture { self?.set(picture) } }
-        let choose = ActionItem("Choose…", "photo.badge.plus") { [weak self] in self?.choose() }
-        let remove = ActionItem("Remove", "trash") { [weak self] in
+        let paste = ActionItem("Paste", Icon.paste) { [weak self] in if let picture { self?.set(picture) } }
+        let choose = ActionItem("Choose…", Icon.picture) { [weak self] in self?.choose() }
+        let remove = ActionItem("Remove", Icon.trash) { [weak self] in
             self?.newArtwork = self?.sheet?.artwork == nil ? nil : Data()
             self?.paint()
             self?.changed()

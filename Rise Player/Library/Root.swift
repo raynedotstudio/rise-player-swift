@@ -18,6 +18,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     private let bar = MediaBar()
     private var playing: NowPlayingViewController?
     private let beside = HubPanel()
+    private let besideItem = NSSplitViewItem(sidebarWithViewController: PanelColumn())
     private var barBottom: NSLayoutConstraint!
     private let drop = DropOverlay()
     private var past: [Page] = []
@@ -47,8 +48,19 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         layoutSidebar()
         let main = NSSplitViewItem(viewController: content)
         main.minimumThickness = 460
+        // Pages go on under the sidebars, which are glass over them.
+        if #available(macOS 26.0, *) { main.automaticallyAdjustsSafeAreaInsets = true }
         split.addSplitViewItem(side)
         split.addSplitViewItem(main)
+        besideItem.canCollapseFromWindowResize = false
+        // The page makes room, and the window stays as it is.
+        besideItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+        besideItem.minimumThickness = 300
+        besideItem.maximumThickness = 560
+        besideItem.isCollapsed = true
+        split.addSplitViewItem(besideItem)
+        content.panelItem = besideItem
+        content.wholeWidth = { [unowned self] in split.splitView.bounds.width - (side.isCollapsed ? 0 : sidebar.view.frame.width) }
         addChild(split)
         view.add(split.view)
         split.view.fill(view)
@@ -59,15 +71,23 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         activate(barBottom, bar.centerXAnchor.constraint(equalTo: content.room.centerXAnchor))
         layoutBar()
         content.bar = bar
-        beside.attach(to: content, of: content)
+        content.overAll = view
+        beside.attach(to: content, of: self)
         beside.changed = { [weak self] in
             guard let self else { return }
             bar.panel = beside.panel
             toolbar?.validateVisibleItems()
         }
 
+        besideItem.publisher(for: \.isCollapsed).receive(on: RunLoop.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { if let self { self.clearToolbar(self.isCovered) } }
+        }.store(in: &follow)
+
         view.add(drop)
         drop.fill(view)
+        NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification).sink { [weak self] note in
+            MainActor.assumeIsolated { if let self, self.isCovered, note.object as? NSWindow === self.view.window { self.clearToolbar(true, fullScreen: true) } }
+        }.store(in: &follow)
         Notices.attach(to: view)
 
         Player.shared.$now.receive(on: RunLoop.main).sink { [weak self] now in self?.nowChanged(now) }.store(in: &follow)
@@ -88,9 +108,12 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         guard !isPlaced, view.window != nil, view.bounds.width > 0 else { return }
         isPlaced = true
         // The width the listener left it at is only known to the split view once it has a name.
-        DispatchQueue.main.async { [split] in
+        DispatchQueue.main.async { [split, weak self] in
             split.splitView.setPosition(230, ofDividerAt: 0)
-            split.splitView.autosaveName = "Main"
+            // One that runs beside the listener's own leaves theirs alone.
+            if !Folders.isAside { split.splitView.autosaveName = "Main 3" }
+            self?.beside.restore()
+            if let self { clearToolbar(isCovered) }
         }
     }
 
@@ -183,11 +206,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         self.page = page
         content.show(page)
         sidebar.select(page)
-        if case .search(let text) = page {
-            if let field = searchItem?.searchField, field.stringValue != text { field.stringValue = text }
-        } else {
-            searchItem?.searchField.stringValue = ""
-        }
+        findChanged()
         var names: [Page: String] = [.home: "home", .songs: "songs", .albums: "albums", .artists: "artists", .playlists: "playlists", .videos: "videos"]
         if let explore = Places.explore { names[.custom(explore)] = "explore" }
         if case .search = page { names[page] = "search" }
@@ -213,9 +232,32 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         show(page)
     }
 
+    // MARK: Finding
+
+    /// What the field in the toolbar looks among. Only a page about one thing has that, and the whole library is searched on its own page.
+    private var finds: Finds? { (content.page as? Finds).flatMap { $0.findsIn == nil ? nil : $0 } }
+
+    /// Another page is open, or it is about something else now, where nothing is looked for yet.
+    func findChanged() {
+        if let searchItem {
+            if searchItem.searchField.currentEditor() != nil { searchItem.endSearchInteraction() }
+            searchItem.searchField.stringValue = ""
+            searchItem.searchField.placeholderString = finds?.findsIn.map { "Find in \($0)" }
+        }
+        clearToolbar(isCovered)
+    }
+
+    /// On a page about one thing it looks there, and anywhere else in the whole library.
     func focusSearch() {
         hidePlayer()
-        searchItem?.beginSearchInteraction()
+        hideEmptyPlayer()
+        finds == nil ? openSearch() : searchItem?.beginSearchInteraction()
+    }
+
+    /// The page to search all there is, ready to be typed on.
+    func openSearch() {
+        if content.page is SearchPage { hidePlayer() } else { go(.search("")) }
+        (content.page as? SearchPage)?.begin()
     }
 
     // MARK: Now Playing
@@ -236,7 +278,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         view.addSubview(player.view, positioned: .above, relativeTo: split.view)
         player.view.fill(view)
         if let panel { player.show(panel, animated: false) }
-        view.window?.toolbar?.isVisible = false
+        clearToolbar(true)
         view.window?.makeFirstResponder(nil)
         player.view.alphaValue = 0
         // What is covered should be neither drawn nor read out.
@@ -246,13 +288,15 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
             self.beside.show(nil, animated: false)
         })
         let from = bar.flight, to = player.flight
-        guard animated, content.barShown, let end = to.view, view.window != nil else { return }
+        guard animated, content.barShown, to.view != nil, view.window != nil else { return }
         view.layoutSubtreeIfNeeded()
-        fly(from.image, from: from.frame, to: { [weak player] in player?.flight.frame }, corners: (Theme.coverCorners(from.frame.width), to.corners), hiding: [end, from.view])
+        fly(from.image, from: from.frame, to: { [weak player] in player?.flight.frame }, corners: (Theme.coverCorners(from.frame.width), to.corners), over: player, hiding: from.view)
     }
 
-    private func fly(_ image: NSImage?, from: NSRect, to: @escaping () -> NSRect?, corners: (CGFloat, CGFloat), hiding: [NSView]) {
-        FlyingCover.fly(image, in: view, from: view.convert(from, from: nil), to: { [weak self] in to().flatMap { self?.view.convert($0, from: nil) } }, corners: corners, hiding: hiding)
+    /// The bar's cover is only hidden, but the page's has two places, and says itself where it is once it is back.
+    private func fly(_ image: NSImage?, from: NSRect, to: @escaping () -> NSRect?, corners: (CGFloat, CGFloat), over page: NowPlayingViewController, hiding cover: NSView) {
+        page.isCoverAway = true
+        FlyingCover.fly(image, in: view, from: view.convert(from, from: nil), to: { [weak self] in to().flatMap { self?.view.convert($0, from: nil) } }, corners: corners, hiding: [cover]) { [weak page] in page?.isCoverAway = false }
     }
 
     func hidePlayer(animated: Bool = true) {
@@ -260,19 +304,18 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         let panel = player.panel, from = player.flight, start = from.frame
         playing = nil
         player.willLeave()
+        Spare.giveBack()
         split.view.isHidden = false
         beside.show(panel?.applies == true ? panel : nil, animated: false)
-        view.window?.toolbar?.isVisible = true
-        // The bar only knows its buttons again once it is back.
-        DispatchQueue.main.async { self.toolbar?.validateVisibleItems() }
+        clearToolbar(false)
         Motion.run(animated ? 0.2 : 0, { player.view.animator().alphaValue = 0 }, then: {
             player.view.removeFromSuperview()
             player.removeFromParent()
         })
         let to = bar.flight
-        guard animated, content.barShown, let start, let first = from.view, view.window != nil else { return }
+        guard animated, content.barShown, let start, from.view != nil, view.window != nil else { return }
         view.layoutSubtreeIfNeeded()
-        fly(to.image, from: start, to: { [weak bar] in bar?.flight.frame }, corners: (from.corners, Theme.coverCorners(to.frame.width)), hiding: [to.view, first])
+        fly(to.image, from: start, to: { [weak bar] in bar?.flight.frame }, corners: (from.corners, Theme.coverCorners(to.frame.width)), over: player, hiding: to.view)
     }
 
     // MARK: The player before anything plays
@@ -287,7 +330,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         made.fill(view)
         split.view.isHidden = true
         // The window has its toolbar only after this.
-        DispatchQueue.main.async { [weak self] in if self?.emptyPlayer != nil { self?.view.window?.toolbar?.isVisible = false } }
+        DispatchQueue.main.async { [weak self] in if self?.emptyPlayer != nil { self?.clearToolbar(true) } }
     }
 
     private func hideEmptyPlayer() {
@@ -295,8 +338,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         emptyPlayer = nil
         old.removeFromSuperview()
         split.view.isHidden = false
-        view.window?.toolbar?.isVisible = true
-        DispatchQueue.main.async { self.toolbar?.validateVisibleItems() }
+        clearToolbar(false)
     }
 
     func togglePlayer() { isShowingPlayer ? hidePlayer() : showPlayer() }
@@ -308,7 +350,10 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     /// Opens or closes the queue or the lyrics, beside whatever is open.
     func togglePanel(_ panel: NowPlayingViewController.Panel) { isShowingPlayer ? showPanel(panel) : beside.show(beside.panel == panel ? nil : panel) }
 
-    func fullScreenChanged() { playing?.fullScreenChanged() }
+    func fullScreenChanged() {
+        clearToolbar(isCovered)
+        playing?.fullScreenChanged()
+    }
     /// Whether the key was for the covers of Cover Flow.
     func flowTakes(_ event: NSEvent) -> Bool { !isShowingPlayer && emptyPlayer == nil && (content.page as? GridPage)?.flow?.take(event) == true }
     /// Whether the key was for the menu of a disc.
@@ -316,9 +361,28 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
 
     // MARK: The toolbar
 
+    private var isCovered: Bool { isShowingPlayer || emptyPlayer != nil }
+
+    /// Over what plays there is nothing in it, but the title bar stays as tall, with the window's buttons where they are.
+    /// In full screen it has no buttons, and would only lie over the picture.
+    private func clearToolbar(_ isClear: Bool, fullScreen: Bool? = nil) {
+        guard let toolbar, let window = view.window else { return }
+        for item in toolbar.items {
+            // The divider of a sidebar that is shut would be a line with nothing beside it, and not every page has something to find.
+            let isOut = isClear || item.itemIdentifier == Self.trailing && besideItem.isCollapsed || item.itemIdentifier == Self.search && finds == nil
+            if item.isHidden != isOut { item.isHidden = isOut }
+        }
+        let isVisible = !isClear || !(fullScreen ?? window.styleMask.contains(.fullScreen))
+        if toolbar.isVisible != isVisible { toolbar.isVisible = isVisible }
+        // It only knows its buttons again once they are back.
+        if !isClear { DispatchQueue.main.async { toolbar.validateVisibleItems() } }
+    }
+
     private static let backItem = NSToolbarItem.Identifier("Back")
     private static let forwardItem = NSToolbarItem.Identifier("Forward")
     private static let search = NSToolbarItem.Identifier("Search")
+    /// Keeps the others out of the sidebar at the end of the window.
+    private static let trailing = NSToolbarItem.Identifier("Trailing")
 
     func makeToolbar() -> NSToolbar {
         let toolbar = NSToolbar(identifier: "Main")
@@ -330,7 +394,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, .toggleSidebar, .sidebarTrackingSeparator, Self.backItem, Self.forwardItem, .flexibleSpace, Self.search]
+        [.flexibleSpace, .toggleSidebar, .sidebarTrackingSeparator, Self.backItem, Self.forwardItem, .flexibleSpace, Self.search, Self.trailing]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
@@ -338,12 +402,16 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         if id == Self.search {
             let item = NSSearchToolbarItem(itemIdentifier: id)
-            item.searchField.placeholderString = "Search your library"
             item.searchField.delegate = self
-            item.preferredWidthForSearchField = 240
+            item.searchField.target = self
+            item.searchField.action = #selector(lookFor)
+            item.preferredWidthForSearchField = 180
+            // That is only what it is at the least, as long as there is room.
+            item.searchField.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
             searchItem = item
             return item
         }
+        if id == Self.trailing { return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split.splitView, dividerIndex: 1) }
         let isBack = id == Self.backItem
         let item = NSToolbarItem(itemIdentifier: id)
         item.label = isBack ? "Back" : "Forward"
@@ -357,26 +425,30 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        item.itemIdentifier == Self.backItem ? !past.isEmpty : !future.isEmpty
+        item.itemIdentifier == Self.backItem ? !past.isEmpty : item.itemIdentifier != Self.forwardItem || !future.isEmpty
     }
 
-    func controlTextDidChange(_ obj: Notification) {
-        guard let field = obj.object as? NSSearchField else { return }
-        let text = field.stringValue
-        if text.isEmpty, case .search = page { return go(.search("")) }
-        if !text.isEmpty { go(.search(text)) }
-    }
+    func controlTextDidChange(_ obj: Notification) { lookFor() }
 
-    /// Return leaves the field for the results.
+    @objc private func lookFor() { finds?.find(searchItem?.searchField.stringValue ?? "") }
+
+    /// Return leaves the field for what was found, and Escape looks for nothing, and then leaves it too.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard selector == #selector(NSResponder.insertNewline(_:)), case .search(let text) = page, !text.isEmpty else { return false }
-        _ = Settings.shared.call("searches.record", ["search": text])
-        content.focus()
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)): content.focus()
+        case #selector(NSResponder.cancelOperation(_:)):
+            if textView.string.isEmpty { return leaveField() }
+            searchItem?.searchField.stringValue = ""
+            lookFor()
+        default: return false
+        }
         return true
     }
 
-    func controlTextDidEndEditing(_ obj: Notification) {
-        if case .search(let text) = page, !text.isEmpty { _ = Settings.shared.call("searches.record", ["search": text]) }
+    private func leaveField() -> Bool {
+        searchItem?.endSearchInteraction()
+        content.focus()
+        return true
     }
 }
 

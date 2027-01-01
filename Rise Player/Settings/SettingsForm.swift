@@ -47,6 +47,8 @@ struct SettingsRow {
     /// More words that find it: the names of its choices.
     var words = ""
     var isWide = false
+    /// The page that a click anywhere on it opens.
+    var page: SettingsPane?
     var isEnabled: () -> Bool = { true }
     var isShown: () -> Bool = { true }
     let make: () -> Made
@@ -243,6 +245,22 @@ struct SettingsRow {
         button(title, details, name) { _ in Commands.run(id) }.shown { Commands.all[id] != nil }.when { Commands.all[id]?.isAvailable() ?? false }
     }
 
+    /// Opens a page of more settings.
+    static func page(_ pane: SettingsPane, _ details: String) -> SettingsRow {
+        let words = pane.title.prefix(1) + pane.title.dropFirst().lowercased()
+        var row = SettingsRow(title: pane == .onlineInfo ? "Artwork and info from the internet" : String(words), details: details) {
+            weak var itself: NSView?
+            let made = ActionButton(title: "", image: symbol("chevron.right", 11, .semibold)) { itself?.openSettings(pane) }
+            itself = made
+            made.isBordered = false
+            made.contentTintColor = .tertiaryLabelColor
+            made.setAccessibilityLabel("Open \(pane.title)")
+            return (made, {})
+        }
+        row.page = pane
+        return row
+    }
+
     /// A view of its own, under the title if it has one.
     static func wide(_ title: String, _ details: String = "", keys: [String] = [], words: String = "", _ make: @escaping () -> Made) -> SettingsRow {
         SettingsRow(title: title, details: details, keys: keys, words: words, isWide: true, make: make)
@@ -381,11 +399,38 @@ final class SettingsRowView: NSView {
         view.subviews.forEach { enable($0, isOn) }
     }
 
+    /// A row that opens a page is a button all over.
+    override func mouseDown(with event: NSEvent) {
+        guard row.page != nil else { return super.mouseDown(with: event) }
+        glow.colour = .quaternarySystemFill
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let page = row.page else { return super.mouseUp(with: event) }
+        glow.colour = nil
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { openSettings(page) }
+    }
+
     /// Shows which one was looked for.
     func point() {
         glow.colour = .controlAccentColor.withAlphaComponent(0.25)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in self?.glow.colour = nil }
         window?.recalculateKeyViewLoop()
+    }
+}
+
+/// What shows a pane, and the pages in it.
+@MainActor
+protocol SettingsHost: AnyObject { func show(_ pane: SettingsPane, row: String?) }
+
+extension NSView {
+    /// Has the settings around this show a page.
+    func openSettings(_ pane: SettingsPane) {
+        var next = nextResponder
+        while let now = next {
+            if let host = now as? SettingsHost { return host.show(pane, row: nil) }
+            next = now.nextResponder
+        }
     }
 }
 
@@ -399,11 +444,16 @@ final class SettingsForm: NSViewController {
     /// What is left free at its sides, which is little in the side panel.
     private let margin: CGFloat
     private let scroll = NSScrollView()
+    private let page = FlippedView()
+    /// How tall it is with everything in view, and who is told when that changes.
+    var height: CGFloat { view.layoutSubtreeIfNeeded(); return page.frame.height }
+    var resized: (() -> Void)?
     private var rows: [SettingsRowView] = []
     private var lines: [(line: NSView, row: SettingsRowView)] = []
     private var boxes: [(views: [NSView], rows: [SettingsRowView])] = []
     /// The buttons that put a group back, which are only there once something in it was changed.
     private var resets: [(button: NSButton, keys: [String])] = []
+    private var headings: [String: NSView] = [:]
     private var observers: [Any] = []
     private var isDue = false
 
@@ -424,10 +474,10 @@ final class SettingsForm: NSViewController {
             column.addArrangedSubview(footer)
             footer.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
-        let page = FlippedView()
         page.add(column)
         scroll.documentView = page
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = true
         page.translatesAutoresizingMaskIntoConstraints = false
@@ -443,6 +493,10 @@ final class SettingsForm: NSViewController {
                 MainActor.assumeIsolated { self?.refresh() }
             })
         }
+        page.postsFrameChangedNotifications = true
+        observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: page, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.resized?() }
+        })
         sync()
     }
 
@@ -459,7 +513,7 @@ final class SettingsForm: NSViewController {
                      heading.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 12), holder.heightAnchor.constraint(greaterThanOrEqualToConstant: above + 20))
             let keys = group.rows.flatMap(\.keys)
             if !keys.isEmpty {
-                let button = IconButton("arrow.counterclockwise", "Reset \(group.title)", side: 20, points: 11) { SettingsReset.ask(group) }
+                let button = IconButton("arrow.counterclockwise", "Reset \(group.title.lowercased())", side: 20, points: 11) { SettingsReset.ask(group) }
                 button.refusesFirstResponder = false
                 button.tint = .secondaryLabelColor
                 holder.add(button)
@@ -470,6 +524,7 @@ final class SettingsForm: NSViewController {
             column.addArrangedSubview(holder)
             holder.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
             parts.append(holder)
+            headings[group.title] = holder
         }
         let box = SettingsBox()
         let inside = stack(.vertical, 0, [])
@@ -539,7 +594,12 @@ final class SettingsForm: NSViewController {
 
     func reveal(_ title: String) {
         view.layoutSubtreeIfNeeded()
-        guard let row = rows.first(where: { $0.row.title == title && !$0.isHidden }), let page = scroll.documentView else { return }
+        guard let row = rows.first(where: { $0.row.title == title && !$0.isHidden }) else {
+            guard let heading = headings[title] else { return }
+            let top = min(heading.convert(heading.bounds, to: page).minY, max(page.frame.height - scroll.contentView.bounds.height, 0))
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: top - scroll.contentInsets.top))
+            return scroll.reflectScrolledClipView(scroll.contentView)
+        }
         let frame = row.convert(row.bounds, to: page)
         let room = scroll.contentView.bounds.height
         let top = min(max(frame.midY - room / 2, -scroll.contentInsets.top), max(page.frame.height - room, -scroll.contentInsets.top))

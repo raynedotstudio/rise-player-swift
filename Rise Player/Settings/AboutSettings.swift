@@ -4,7 +4,6 @@ import AppKit
 @MainActor
 enum AboutSettings {
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-    private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
     private static let windows = "https://github.com/raynedotstudio/rise-player-windows"
     static let feedback = windows + "/issues/new/choose"
     static let privacy = windows + "/blob/main/docs/PRIVACY.md"
@@ -15,7 +14,7 @@ enum AboutSettings {
         #else
         let machine = "Intel"
         #endif
-        return "Rise Player \(version) (\(build)), \(machine), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+        return "Rise Player \(shownVersion(version)) (\(version)), \(machine), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
     }
 
     private static let projects = [
@@ -37,7 +36,7 @@ enum AboutSettings {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { button?.set("doc.on.doc", "Copy version details") }
             }
             button = copy
-            let words = stack(.vertical, 2, [label("Rise Player", 20, .semibold), stack(.horizontal, 4, [label("Version \(version)", 12, .regular, .secondaryLabelColor), copy])])
+            let words = stack(.vertical, 2, [label("Rise Player", 20, .semibold), stack(.horizontal, 4, [label("Version \(shownVersion(version))", 12, .regular, .secondaryLabelColor), copy])])
             let row = stack(.horizontal, 14, [picture, words, NSView()])
             return (row, {})
         }]), SettingsGroup("Links", [
@@ -54,6 +53,7 @@ enum AboutSettings {
     private static func link(_ title: String, _ details: String, _ address: String) -> SettingsRow {
         SettingsRow(title: title, details: details) {
             let made = IconButton("arrow.up.forward", "Open \(title)", side: 26, points: 12) { Links.open(address) }
+            made.hint = "Open in your browser"
             made.refusesFirstResponder = false
             return (made, {})
         }

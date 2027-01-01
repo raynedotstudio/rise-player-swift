@@ -16,6 +16,7 @@ final class ClosureSlider: NSSlider {
         target = self
         action = #selector(changed)
         setAccessibilityLabel(name)
+        toolTip = name
     }
 
     private var step = 0.0

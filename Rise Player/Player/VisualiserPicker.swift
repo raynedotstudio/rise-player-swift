@@ -4,8 +4,23 @@ import Combine
 /// The visualisers as cards with a picture of each: those that are built in, those the listener has, and
 /// those that can be downloaded.
 final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewDelegateFlowLayout, NSSearchFieldDelegate {
-    static let window = ToolWindow("Visualisers", size: NSSize(width: 760, height: 580), least: NSSize(width: 480, height: 360)) { VisualiserPicker() }
-    static func show() { window.show() }
+    private static weak var open: VisualiserPicker?
+    static var isShown: Bool { open?.view.window?.isVisible ?? false }
+
+    /// Over the window it is asked for in: that of the settings, the small player, or the main one. What is chosen plays behind it at once.
+    static func show() {
+        guard !isShown else { return }
+        let places = [SettingsWindow.window.flatMap { $0.isKeyWindow ? $0 : nil }, PopOut.shared.window, ToolWindows.main]
+        guard let window = places.lazy.compactMap({ $0 }).first, window.attachedSheet == nil else { return }
+        let made = VisualiserPicker(), sheet = NSWindow(contentViewController: made)
+        sheet.styleMask = [.titled]
+        // Not by a view controller, as the small player has none.
+        window.beginSheet(sheet)
+        open = made
+    }
+
+    private func close() { view.window.map { $0.sheetParent?.endSheet($0) } }
+    override func cancelOperation(_ sender: Any?) { close() }
 
     struct Online: Decodable { var category, fileName, url, author, title: String }
 
@@ -27,7 +42,7 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
     private let grid = NSCollectionView()
     private let search = NSSearchField()
     private var category = ""
-    private let count = label("", 11, .regular, .secondaryLabelColor)
+    private var count = ""
     private var catalogue: [Online] = []
     private var body = Data()
     private var order: [Int] = []
@@ -38,6 +53,7 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
 
     override func loadView() {
         view = NSView()
+        view.size(760, 620)
         search.placeholderString = "Search by name or artist"
         search.delegate = self
         search.setAccessibilityLabel("Search visualisers")
@@ -46,16 +62,15 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
             ([""] + categories).map { name in ActionItem(name.isEmpty ? "Everything" : name, on: self?.category == name) { self?.category = name; self?.find() } }
         }
         let shuffle = IconButton("shuffle", "Shuffle", side: 28, points: 13) { [weak self] in self?.order.shuffle(); self?.find() }
-        let add = ActionButton(title: "Import AVS or MILK…", image: nil) { [weak self] in self?.importFile() }
-        add.bezelStyle = .push
-        let head = stack(.horizontal, 8, [search, kinds, shuffle, NSView(), count, add])
+        let add = IconButton("plus", "Import AVS or MILK…", side: 28, points: 13) { [weak self] in self?.importFile() }
+        let head = stack(.horizontal, 8, [search, kinds, shuffle, add])
         search.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
-        count.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        search.setContentHuggingPriority(.init(1), for: .horizontal)
 
         let layout = NSCollectionViewFlowLayout()
         layout.minimumInteritemSpacing = 10
         layout.minimumLineSpacing = 10
-        layout.sectionInset = NSEdgeInsets(top: 4, left: 16, bottom: 14, right: 16)
+        layout.sectionInset = NSEdgeInsets(top: 4, left: 14, bottom: 14, right: 14)
         layout.headerReferenceSize = NSSize(width: 0, height: 30)
         grid.collectionViewLayout = layout
         grid.backgroundColors = [.clear]
@@ -68,12 +83,25 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
         scroll.documentView = grid
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
+        let box = SettingsBox()
+        box.add(scroll)
+        scroll.fill(box, 2)
+        box.setContentHuggingPriority(.init(1), for: .vertical)
         let credit = label("Made by their authors and shared through projectM (MilkDrop) and avs4unity (Winamp AVS) on GitHub.", 11, .regular, .secondaryLabelColor)
-        view.add(head, scroll, credit)
-        activate(head.topAnchor.constraint(equalTo: view.topAnchor, constant: 12), head.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), head.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-                 scroll.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 8), scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                 scroll.bottomAnchor.constraint(equalTo: credit.topAnchor, constant: -6), credit.leadingAnchor.constraint(equalTo: head.leadingAnchor), credit.trailingAnchor.constraint(lessThanOrEqualTo: head.trailingAnchor),
-                 credit.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8))
+        credit.maximumNumberOfLines = 2
+        credit.lineBreakMode = .byWordWrapping
+        let done = ActionButton(title: "Done", image: nil) { [weak self] in self?.close() }
+        done.bezelStyle = .push
+        done.keyEquivalent = "\r"
+        done.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
+        credit.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bottom = stack(.horizontal, 12, [credit, done])
+        let title = label("Visualisers", 15, .semibold), hint = label("Choose what moves to the music. It shows at once behind this.", 12, .regular, .secondaryLabelColor)
+        let all = stack(.vertical, 12, [title, hint, head, box, bottom])
+        all.setCustomSpacing(4, after: title)
+        view.add(all)
+        all.fill(view, 20)
+        for part in [head, box, bottom] { part.widthAnchor.constraint(equalTo: all.widthAnchor).isActive = true }
 
         Visuals.shared.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.sync() }.store(in: &follow)
         Player.shared.$accent.receive(on: RunLoop.main).sink { [weak self] _ in self?.showChosen() }.store(in: &follow)
@@ -130,10 +158,18 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
                 return Card(id: one.fileName, title: one.title, author: one.author, kind: "online", url: one.url)
             }
             sections[2].cards = cards
-            count.stringValue = cards.isEmpty ? "Nothing found" : "\(cards.count.formatted()) to download"
+            count = cards.isEmpty ? "Nothing found" : cards.count.formatted()
             grid.reloadData()
             showChosen()
         }
+    }
+
+    /// Return looks at once, rather than press Done.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+        waiting?.cancel()
+        find()
+        return true
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -152,9 +188,10 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
     // MARK: Choosing
 
     private func pick(_ card: Card) {
-        guard card.kind == "online" else { return use(card.id) }
+        guard card.kind == "online" else { return Self.use(card.id) }
         guard busy.insert(card.id).inserted else { return }
         showChosen()
+        // It is used once it is here, also when this has been closed meanwhile.
         Task { [weak self] in
             let done = await LyricsFinder.shared.ask("visualiser.install", ["shelf": Visuals.shelf, "url": card.url, "fileName": card.id])
             self?.busy.remove(card.id)
@@ -163,11 +200,11 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
                 self?.showChosen()
                 return Notices.show("“\(card.title)” couldn’t be downloaded", "Check your connection and try again.", symbol: "exclamationmark.triangle")
             }
-            self?.use(card.id)
+            Self.use(card.id)
         }
     }
 
-    private func use(_ id: String) {
+    private static func use(_ id: String) {
         Visuals.shared.choose(id)
         Hearing.want()
         if Player.shared.now?.isVideo == false { Settings.shared.set("Player.VisualiserMode", true) }
@@ -179,14 +216,14 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
         panel.message = "Choose MilkDrop presets (.milk) or Winamp AVS presets (.avs)."
         panel.prompt = "Import"
         guard let window = view.window else { return }
-        panel.beginSheetModal(for: window) { [weak self] answer in
+        panel.beginSheetModal(for: window) { answer in
             MainActor.assumeIsolated {
                 guard answer == .OK else { return }
                 var last: String?
                 for url in panel.urls {
                     if let id = Visuals.shared.importPreset(url) { last = id } else { Notices.show("This isn’t a visualiser", url.lastPathComponent, symbol: "exclamationmark.triangle") }
                 }
-                if let last { self?.use(last) }
+                if let last { Self.use(last) }
             }
         }
     }
@@ -205,9 +242,9 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
 
     private func menu(for card: Card) -> NSMenu {
         if card.kind == "online" { return NSMenu([ActionItem("Download", "arrow.down.circle") { [weak self] in self?.pick(card) }]) }
-        var items: [NSMenuItem] = [ActionItem("Use", "checkmark", on: isChosen(card)) { [weak self] in self?.use(card.id) },
-                                   ActionItem("Settings…", "slider.horizontal.3") { [weak self] in self?.tweak(card) }]
-        if card.kind == "preset" { items += [.separator(), ActionItem("Delete…", "trash") { [weak self] in self?.delete(card) }] }
+        var items: [NSMenuItem] = [ActionItem("Use", on: isChosen(card)) { Self.use(card.id) },
+                                   ActionItem("Settings…", Icon.customise) { [weak self] in self?.tweak(card) }]
+        if card.kind == "preset" { items += [.separator(), ActionItem("Delete…", Icon.trash) { [weak self] in self?.delete(card) }] }
         return NSMenu(items)
     }
 
@@ -239,12 +276,12 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
     func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> NSView {
         let view = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: HeadingView.id, for: indexPath)
         let section = sections[indexPath.section]
-        (view as? HeadingView)?.show(section.title, section.cards.isEmpty && indexPath.section == 1 ? "Nothing here yet. Pick one below, or import an AVS or MILK file." : "")
+        (view as? HeadingView)?.show(section.title, indexPath.section == 2 ? count : section.cards.isEmpty && indexPath.section == 1 ? "Nothing here yet. Pick one below, or import a file." : "")
         return view
     }
 
     func collectionView(_ collectionView: NSCollectionView, layout: NSCollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> NSSize {
-        let room = collectionView.bounds.width - 32
+        let room = collectionView.bounds.width - 28
         let columns = max(2, (room / 170).rounded(.down))
         let width = ((room - (columns - 1) * 10) / columns).rounded(.down)
         return NSSize(width: width, height: (width * 9 / 16).rounded() + 40)
@@ -276,7 +313,7 @@ final class VisualiserPicker: NSViewController, NSCollectionViewDataSource, NSCo
             let line = stack(.horizontal, 10, [title, hint])
             line.alignment = .firstBaseline
             add(line)
-            activate(line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16), line.centerYAnchor.constraint(equalTo: centerYAnchor), line.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16))
+            activate(line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), line.centerYAnchor.constraint(equalTo: centerYAnchor), line.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16))
         }
 
         required init?(coder: NSCoder) { fatalError() }
@@ -363,6 +400,12 @@ private final class VisualiserCard: NSCollectionViewItem {
         override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { item?.press() } }
         override func mouseDown(with event: NSEvent) {}
         override func keyDown(with event: NSEvent) { ["\r", " "].contains(event.characters) ? item?.press() : super.keyDown(with: event) }
+        /// Return would be for Done otherwise.
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard window?.firstResponder === self, event.charactersIgnoringModifiers == "\r" else { return super.performKeyEquivalent(with: event) }
+            item?.press()
+            return true
+        }
         override func menu(for event: NSEvent) -> NSMenu? { item?.makeMenu() }
         override func accessibilityPerformPress() -> Bool { item?.press(); return true }
     }

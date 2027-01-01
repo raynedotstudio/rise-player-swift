@@ -9,11 +9,17 @@ enum PlaybackMenus {
 
     static func command(_ id: String, _ title: String? = nil) -> NSMenuItem {
         guard let command = Commands.all[id] else { return NSMenuItem.separator() }
-        return Shortcuts.tie(ActionItem(title ?? command.title, command.symbol, on: command.isOn()) { Commands.run(id) }.enabled(command.isAvailable()), to: id)
+        return Shortcuts.tie(ActionItem(title ?? command.title, command.isToggle ? nil : command.symbol, on: command.isOn()) { Commands.run(id) }.enabled(command.isAvailable()), to: id)
     }
 
-    static func setting(_ title: String, _ key: String, _ name: String? = nil) -> NSMenuItem {
-        ActionItem(title, name, on: Settings.shared.bool(key)) { Settings.shared.set(key, !Settings.shared.bool(key)) }
+    /// Says Show or Hide, by whether it is there.
+    private static func showing(_ id: String, _ name: String) -> NSMenuItem {
+        guard let command = Commands.all[id] else { return .separator() }
+        return ActionItem((command.isOn() ? "Hide " : "Show ") + name, command.symbol) { Commands.run(id) }.enabled(command.isAvailable())
+    }
+
+    static func setting(_ title: String, _ key: String) -> NSMenuItem {
+        ActionItem(title, on: Settings.shared.bool(key)) { Settings.shared.set(key, !Settings.shared.bool(key)) }
     }
 
     static func choice(_ title: String, _ key: String, _ value: String) -> NSMenuItem {
@@ -25,6 +31,11 @@ enum PlaybackMenus {
     static func repeats() -> NSMenuItem {
         let modes: [(String, RepeatMode)] = [("Off", .off), ("All", .all), ("One", .one)]
         return submenu("Repeat", "repeat", modes.map { title, mode in ActionItem(title, on: player.queue.repeats == mode) { player.setRepeat(mode) } })
+    }
+
+    /// What pressing the button for it does next.
+    static var repeatHint: String {
+        switch player.queue.repeats { case .off: "Repeat all"; case .all: "Repeat one song"; case .one: "Turn off repeat" }
     }
 
     static func speed() -> NSMenuItem {
@@ -98,7 +109,7 @@ enum PlaybackMenus {
 
     static func sound() -> NSMenuItem {
         submenu("Sound", "speaker.wave.2", [equaliser(), audioTracks(), delay("Audio Delay", .audio), .separator(), devices(), CastMenu.item, .separator(),
-                                           setting("Even Out Volume", "Player.SmartVolume", "waveform.badge.magnifyingglass"), crossfade(), boost()])
+                                           setting("Even Out Volume", "Player.SmartVolume"), crossfade(), boost()])
     }
 
     // MARK: Video
@@ -160,22 +171,33 @@ enum PlaybackMenus {
         })
     }
 
-    static func video() -> NSMenuItem {
+    private static func videoParts() -> (usual: [NSMenuItem], frames: [NSMenuItem], picture: [NSMenuItem], loop: [NSMenuItem]) {
         let picture = Picture.shared
         let loop = picture.loop == nil ? "Set Loop Start" : picture.loop?.to == nil ? "Set Loop End" : "Set a New Loop"
-        let parts: [[NSMenuItem?]] = [
-            [command("videoAdjustments", "Show Video Adjustments"), fit(), shape(), command("rotate"), ActionItem("Deinterlace", on: picture.deinterlaces) { picture.setDeinterlaces(!picture.deinterlaces) },
-             ActionItem("Smooth Colour Steps", on: picture.debands) { picture.setDebands(!picture.debands) }, sphere(), quality(), versions()],
-            [command("nextFrame"), command("previousFrame"), command("skipIntro")],
-            [command("snapshot"), command("copySnapshot")],
-        ]
-        var items = parts.flatMap { [.separator()] + $0.compactMap { $0 } }.dropFirst()
+        return ([quality(), fit(), shape(), command("rotate"), sphere(), versions(), command("skipIntro")].compactMap { $0 },
+                [command("nextFrame"), command("previousFrame")],
+                [ActionItem("Deinterlace", on: picture.deinterlaces) { picture.setDeinterlaces(!picture.deinterlaces) },
+                 ActionItem("Smooth Colour Steps", on: picture.debands) { picture.setDebands(!picture.debands) }],
+                [ActionItem(loop, "repeat.circle") {
+                    if picture.loop?.to != nil { picture.clearLoop() }
+                    picture.markLoop()
+                }.enabled(hasMedia), ActionItem("Clear Loop", "xmark.circle") { picture.clearLoop() }.enabled(picture.loop != nil)])
+    }
+
+    /// All of it, for the menu bar.
+    static func video() -> NSMenuItem {
+        let parts = videoParts()
+        let items = [command("videoAdjustments", "Show Video Adjustments")] + parts.usual + [.separator()] + parts.frames + [.separator()] + parts.picture
+            + [.separator(), command("snapshot"), command("copySnapshot")]
         if !isVideo { items.forEach { $0.isEnabled = false } }
-        items += [.separator(), ActionItem(picture.loop?.to == nil ? loop : "Set a New Loop", "repeat.circle") {
-            if picture.loop?.to != nil { picture.clearLoop() }
-            picture.markLoop()
-        }.enabled(hasMedia), ActionItem("Clear Loop") { picture.clearLoop() }.enabled(picture.loop != nil)]
-        return submenu("Video", "film", Array(items))
+        return submenu("Video", "film", items + [.separator()] + parts.loop)
+    }
+
+    /// The same with what is seldom wanted in a menu of its own.
+    private static func shortVideo() -> NSMenuItem {
+        let parts = videoParts()
+        return submenu("Video", "film", parts.usual + [showing("videoAdjustments", "Video Adjustments"), .separator(), command("snapshot"),
+                                                       submenu("More", Icon.more, [command("copySnapshot"), .separator()] + parts.frames + [.separator()] + parts.loop + [.separator()] + parts.picture)])
     }
 
     static func subtitles() -> NSMenuItem {
@@ -203,10 +225,10 @@ enum PlaybackMenus {
 
     static func queueEdits() -> [NSMenuItem] {
         let queue = player.queue
-        return [ActionItem("Save as Playlist…", "music.note.list") { Actions.saveQueue() }.enabled(!queue.files.isEmpty),
+        return [ActionItem("Save as Playlist…", Icon.playlist) { Actions.saveQueue() }.enabled(!queue.files.isEmpty),
                 ActionItem("Remove Duplicates", "rectangle.stack.badge.minus") { player.removeDuplicates() }.enabled(queue.files.count > 1),
-                ActionItem("Clear History", "clock.badge.xmark") { player.clearPlayed() }.enabled(!queue.played.isEmpty),
-                ActionItem("Clear Up Next", "trash") { player.clearUpNext() }.enabled(!queue.upNext.isEmpty)]
+                ActionItem("Clear History", Icon.forget) { player.clearPlayed() }.enabled(!queue.played.isEmpty),
+                ActionItem("Clear Up Next", Icon.trash) { player.clearUpNext() }.enabled(!queue.upNext.isEmpty)]
     }
 
     static func queue() -> NSMenuItem {
@@ -223,7 +245,7 @@ enum PlaybackMenus {
         let has = lyrics.sheet != nil, can = hasMedia && !isVideo
         return [ActionItem("Search Again", "arrow.clockwise") { lyrics.searchAgain() }.enabled(can), lyricsFrom(), .separator(),
                 ActionItem("Open Lyrics File…", "folder") { Actions.openLyrics() }.enabled(can), ActionItem("Save Lyrics As…", "square.and.arrow.down") { Actions.saveLyrics() }.enabled(lyrics.canKeep),
-                ActionItem("Save Lyrics in Song", "music.note") { lyrics.embed() }.enabled(lyrics.canEmbed), ActionItem("Copy All Lyrics", "doc.on.doc") { lyrics.copy() }.enabled(has)]
+                ActionItem("Save Lyrics in Song", "music.note") { lyrics.embed() }.enabled(lyrics.canEmbed), ActionItem("Copy All Lyrics", Icon.copy) { lyrics.copy() }.enabled(has)]
     }
 
     /// How they look, for whoever has them open.
@@ -233,12 +255,20 @@ enum PlaybackMenus {
         func pick(_ title: String, _ key: String, _ all: [(String, Any)]) -> NSMenuItem {
             submenu(title, nil, all.map { name, value in ActionItem(name, on: (lyrics.settings[key] as? NSObject) == (value as? NSObject)) { lyrics.change([key: value]) } })
         }
-        let weights = Fonts.weights(family).map(\.0)
         let byWord = lyrics.settings["wordSync"] as? Bool ?? true
+        /// To ask for these has the system read every font there is.
+        func later(_ title: String, _ make: @escaping () -> NSMenu) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = LaterMenu { let made = make(), items = made.items; made.removeAllItems(); return items }
+            return item
+        }
         return submenu("Text", "textformat.size", [
-            pick("Font", "fontFamily", [("Default", "")] + Fonts.families.map { ($0, $0) }),
+            later("Font") { pick("Font", "fontFamily", [("Default", "")] + Fonts.families.map { ($0, $0) }).submenu! },
             pick("Size", "fontSize", [16, 20, 24, 28, 32, 40].map { ("\($0)", $0) }),
-            pick("Weight", "fontWeight", (weights.isEmpty ? ["Light", "Normal", "Medium", "SemiBold", "Bold"] : weights).map { ($0, $0) }),
+            later("Weight") {
+                let weights = Fonts.weights(family).map(\.0)
+                return pick("Weight", "fontWeight", (weights.isEmpty ? ["Light", "Normal", "Medium", "SemiBold", "Bold"] : weights).map { ($0, $0) }).submenu!
+            },
             pick("Alignment", "textAlignment", [("Left", "Left"), ("Centre", "Center"), ("Right", "Right")]),
             ActionItem("Highlight Word by Word", on: byWord) { lyrics.change(["wordSync": !byWord]) }, .separator(),
             ActionItem("Reset Text") {
@@ -257,7 +287,7 @@ enum PlaybackMenus {
     static func lyrics(shows: Bool = true) -> NSMenuItem {
         let lyrics = SongLyrics.shared
         let offset = Int(lyrics.offset)
-        return submenu("Lyrics", "quote.bubble", (shows ? [command("lyrics", "Show Lyrics"), .separator()] : []) + lyricsActions() + [.separator(), lyricsText(),
+        return submenu("Lyrics", "quote.bubble", (shows ? [showing("lyrics", "Lyrics"), .separator()] : []) + lyricsActions() + [.separator(), lyricsText(),
             submenu("Timing", "timer", [NSMenuItem(title: offset == 0 ? "In Time" : "\(offset > 0 ? "+" : "")\(offset) ms", action: nil, keyEquivalent: "").enabled(false), .separator(),
                                         ActionItem("Earlier") { lyrics.nudge(100) }, ActionItem("Later") { lyrics.nudge(-100) }, .separator(), ActionItem("Reset") { lyrics.nudge(-lyrics.offset) }.enabled(offset != 0)]).enabled(lyrics.sheet != nil)])
     }
@@ -273,14 +303,24 @@ enum PlaybackMenus {
         [command("shuffle"), repeats(), speed(), chapters(), .separator(), sound(), video(), subtitles(), .separator(), queue(), lyrics(shows: false), visualiser()]
     }
 
-    /// For the page of what plays: only what applies to it.
-    static func short() -> [NSMenuItem] {
-        guard let now = player.now else { return [] }
-        var items: [NSMenuItem] = [speed(), sound()]
-        items += now.isVideo ? [video(), subtitles()] : [lyrics(), visualiser()]
-        if !player.chapters.isEmpty { items.append(chapters()) }
-        items += [.separator(), submenu("Add To", "plus", Actions.addToMenu([now.path])), command("share"), command("openFileLocation"), .separator(), command("mediaInformation"), command("console"), customise(), .separator(), command("stop")]
-        return items.filter { $0.isEnabled || $0.isSeparatorItem }
+    /// For the bar and the page of what plays: only what applies to it, in a few groups. `hidden` are the controls that have no
+    /// button to press there.
+    static func short(_ hidden: Set<TransportControl> = []) -> NSMenu {
+        guard let now = player.now else { return NSMenu() }
+        let steps = [TransportControl.skipBack, .previous, .next, .skipForward].filter(hidden.contains).map { command($0.command) }
+        var order = [speed(), repeats(), command("shuffle")]
+        if !player.chapters.isEmpty { order.append(chapters()) }
+        let left = hidden.contains(.time) ? [setting("Show Time Left", "Player.TimeRemaining")] : []
+        var items: [NSMenuItem] = [submenu("Playback", "playpause", steps + [.separator()] + order + [.separator(), command("stopAfter")] + left + [.separator(), command("stop")]), sound()]
+        items += now.isVideo ? [shortVideo(), subtitles()] : [lyrics(), visualiser()]
+        if hidden.contains(.queue) { items.append(showing("queue", "Queue")) }
+        items.append(.separator())
+        if hidden.contains(.compactOverlay) { items.append(showing("compactOverlay", "Pop-Out Player")) }
+        if hidden.contains(.fullScreen), let full = Commands.all["fullScreen"] { items.append(ActionItem(full.isOn() ? "Exit Full Screen" : "Enter Full Screen", full.symbol) { full.run() }) }
+        items += [.separator(), submenu("Add To", Icon.addTo, Actions.addToMenu([now.path])), command("share"), .separator(),
+                  submenu("More", Icon.more, [command("mediaInformation"), command("openFileLocation"), .separator(), submenu("Open", "folder", TransportRow.openings()), customise(), command("settings"),
+                                              .separator(), command("console")])]
+        return .brief(items)
     }
 }
 

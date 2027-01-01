@@ -38,23 +38,6 @@ enum TransportControl: String, CaseIterable {
     /// Those that leave first when there is no room. Play, previous and next always stay.
     static let spare: [TransportControl] = [.queue, .lyrics, .tracks, .quality, .chapters, .fit, .compactOverlay, .skipBack, .skipForward, .volume, .time, .fullScreen, .settings, .customise,
                                             .openFileLocation, .open, .share, .speed, .repeats, .shuffle]
-
-    /// What takes its place in a menu.
-    func menuItems() -> [NSMenuItem] {
-        switch self {
-        case .time: [PlaybackMenus.setting("Show Time Left", "Player.TimeRemaining", "clock")]
-        case .chapters: [PlaybackMenus.chapters()]
-        case .volume: [PlaybackMenus.sound()]
-        case .quality: [PlaybackMenus.quality()].compactMap { $0 }
-        case .tracks: [PlaybackMenus.audioTracks(), PlaybackMenus.subtitles()]
-        case .speed: [PlaybackMenus.speed()]
-        case .repeats: [PlaybackMenus.repeats()]
-        case .fit: [PlaybackMenus.fit(), PlaybackMenus.shape()]
-        case .open: [submenu("Open", "folder", TransportRow.openings())]
-        case .customise: [PlaybackMenus.customise()]
-        default: [PlaybackMenus.command(command)]
-        }
-    }
 }
 
 /// The buttons of the playback bar, as the listener arranged them.

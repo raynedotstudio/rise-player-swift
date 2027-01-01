@@ -100,6 +100,9 @@ class ShelfGrid: NSCollectionView {
         guard let shelf = subview as? NSScrollView else { return }
         shelf.hasHorizontalScroller = false
         shelf.drawsBackground = false
+        // The layout leaves room for the sidebars already, and they go on under those.
+        shelf.automaticallyAdjustsContentInsets = false
+        shelf.contentInsets = NSEdgeInsets()
         // The layout puts it back whenever it sets a shelf up.
         bars.append(shelf.observe(\.hasHorizontalScroller) { shelf, _ in
             MainActor.assumeIsolated { if shelf.hasHorizontalScroller { shelf.hasHorizontalScroller = false } }

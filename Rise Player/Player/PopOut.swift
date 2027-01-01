@@ -38,6 +38,9 @@ final class PopOut: NSObject, NSWindowDelegate {
 
     func toggle() { isShown ? giveBack() : open() }
 
+    /// The window it is in, for sheets.
+    var window: NSWindow? { panel }
+
     // MARK: Its size
 
     private var width: CGFloat = 360
@@ -242,6 +245,7 @@ final class PopOut: NSObject, NSWindowDelegate {
     private func detach() -> NSPanel? {
         guard let panel else { return nil }
         remember()
+        panel.attachedSheet.map(panel.endSheet)
         self.panel = nil
         way?.stop()
         way = nil
@@ -391,6 +395,7 @@ final class PopOutFace: NSView {
     init() {
         words = stack(.vertical, 1, [title, artist])
         super.init(frame: .zero)
+        cover.pictureSize = .large
         wantsLayer = true
         layer?.cornerRadius = 16
         layer?.cornerCurve = .continuous
@@ -402,11 +407,12 @@ final class PopOutFace: NSView {
         let hold = { (sign: Int) in { Player.shared.move(by: sign * Settings.shared.int("Player.Seek.HoldSeconds")) } }
         shuffle = IconButton("shuffle", "Shuffle", side: 30, points: 13) { Player.shared.toggleShuffle() }
         repeats = IconButton("repeat", "Repeat", side: 30, points: 13) { Player.shared.cycleRepeat() }
-        next = HoldButton("forward.fill", "Next (hold to fast-forward)", side: 36, points: 18, click: { Player.shared.next() }, hold: hold(1))
-        let previous = HoldButton("backward.fill", "Previous (hold to rewind)", side: 36, points: 18, click: { Player.shared.previous() }, hold: hold(-1))
+        next = HoldButton("forward.fill", "Next, or hold to fast-forward", side: 36, points: 18, click: { Player.shared.next() }, hold: hold(1))
+        let previous = HoldButton("backward.fill", "Previous, or hold to rewind", side: 36, points: 18, click: { Player.shared.previous() }, hold: hold(-1))
         let back = IconButton(TransportRow.arrow("gobackward", "Player.Seek.BackSeconds"), "Back " + help("Player.Seek.BackSeconds"), side: 34, points: 16) { Player.shared.skip(forward: false) }
         let on = IconButton(TransportRow.arrow("goforward", "Player.Seek.ForwardSeconds"), "Forward " + help("Player.Seek.ForwardSeconds"), side: 34, points: 16) { Player.shared.skip(forward: true) }
         side = [back, previous, next, on]
+        for (button, command) in [(shuffle, "shuffle"), (repeats, "repeat"), (next, "next"), (previous, "previous"), (back, "skipBack"), (on, "skipForward")] as [(IconButton?, String)] { button?.command = command }
         for view in [shuffle!, back, previous, PlayButton(side: 54, points: 22), next!, on, repeats!] as [NSView] { buttons.addArrangedSubview(view) }
         buttons.detachesHiddenViews = true
         lyrics = IconButton("quote.bubble", "Lyrics", side: 30, points: 14) { [weak self] in self?.toggle(.lyrics) }
@@ -415,7 +421,7 @@ final class PopOutFace: NSView {
         more.target = self
         more.action = #selector(showMore)
         for view in [lyrics!, queue!, more] { corner.addArrangedSubview(view) }
-        let shut = IconButton("xmark", "Close", side: 30, points: 13) { PopOut.shared.dismiss() }
+        let shut = IconButton("xmark", "Close pop-out player", side: 30, points: 13) { PopOut.shared.dismiss() }
         let whole = IconButton("pip.exit", "Return to full window", side: 30, points: 14) { PopOut.shared.giveBack() }
         let left = stack(.horizontal, 2, [shut, whole])
         line = times.line(seek, spacing: 6)
@@ -466,7 +472,7 @@ final class PopOutFace: NSView {
         artist.stringValue = now.artist
         artist.isHidden = now.artist.isEmpty
         cover.symbol = now.isVideo ? "film" : "music.note"
-        cover.show(now.path, large: true)
+        cover.show(now.path)
         cover.isHidden = now.isVideo
         video.isHidden = !now.isVideo
         subtitles.isHidden = !now.isVideo
@@ -500,11 +506,15 @@ final class PopOutFace: NSView {
     private func showQueue() {
         let queue = player.queue
         shuffle.isOn = queue.isShuffling
+        shuffle.hint = queue.isShuffling ? "Turn off shuffle" : "Shuffle"
         repeats.isOn = queue.repeats != .off
         repeats.set(queue.repeats == .one ? "repeat.1" : "repeat", ["Repeat off", "Repeat all", "Repeat one"][Int(queue.repeats.rawValue)])
+        repeats.hint = PlaybackMenus.repeatHint
         next.isEnabled = player.hasNext
         self.queue.isOn = open == .queue
         lyrics.isOn = open == .lyrics
+        self.queue.hint = open == .queue ? "Hide queue" : "Show queue"
+        lyrics.hint = open == .lyrics ? "Hide lyrics" : "Show lyrics"
     }
 
     private func tint() { drawer.colour = Theme.page(player.accent, dark: Theme.isDark(self), setting: "Look.PopOutTint") ?? .windowBackgroundColor }
@@ -575,11 +585,11 @@ final class PopOutFace: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let settings = Settings.shared
         let choices = { (title: String, key: String, all: [(String, String)]) in submenu(title, nil, all.map { name, value in PlaybackMenus.choice(name, key, value) }) }
-        return NSMenu([ActionItem("Return to full window", "pip.exit") { PopOut.shared.giveBack() }, .separator(),
+        return .brief([ActionItem("Return to Full Window", "pip.exit") { PopOut.shared.giveBack() }, .separator(),
                        choices("Size", "PopOut.Size", [("Small", "Small"), ("Medium", "Medium"), ("Large", "Large")]),
                        ActionItem("Always on Top", on: settings.bool("PopOut.OnTop")) { settings.set("PopOut.OnTop", !settings.bool("PopOut.OnTop")) },
                        ActionItem("Keep Controls Visible", on: settings.bool("PopOut.KeepControls")) { settings.set("PopOut.KeepControls", !settings.bool("PopOut.KeepControls")) },
-                       .separator(), ActionItem("Close") { PopOut.shared.dismiss() }])
+                       .separator()] + (open == .lyrics ? [PlaybackMenus.lyrics(shows: false), .separator()] : []) + [ActionItem("Close Pop-Out Player", "xmark") { PopOut.shared.dismiss() }])
     }
 
     // MARK: The drawer
@@ -591,7 +601,7 @@ final class PopOutFace: NSView {
         let turn = turn
         open = open == panel ? nil : panel
         if let open {
-            let made: NSViewController = open == .queue ? QueuePanel { [weak self] in self?.toggle(.queue) } : LyricsPanel { [weak self] in self?.toggle(.lyrics) }
+            let made: NSViewController = open == .queue ? QueuePanel(isCompact: true) { [weak self] in self?.toggle(.queue) } : LyricsPanel(isCompact: true) { [weak self] in self?.toggle(.lyrics) }
             content = made
             old?.view.removeFromSuperview()
             drawer.isHidden = false

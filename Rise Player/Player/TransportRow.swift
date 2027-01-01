@@ -123,6 +123,7 @@ final class TransportRow: NSView {
             group.arrangedSubviews.forEach { $0.removeFromSuperview() }
             for control in controls {
                 let view = buttons[control] ?? make(control)
+                (view as? IconButton)?.command = Commands.all[control.command] == nil || control == .settings || control == .volume ? nil : control.command
                 buttons[control] = view
                 group.addArrangedSubview(view)
                 if control == .volume, slider {
@@ -154,18 +155,18 @@ final class TransportRow: NSView {
         let seconds = { (key: String) in "\(Settings.shared.int(key)) seconds" }
         let menu = { [weak self] (name: String, help: String, items: @escaping () -> [NSMenuItem]) -> IconButton in
             guard let self else { return IconButton(name, help) {} }
-            return icon(name, help) { [weak self] in if let view = self?.buttons[control] { NSMenu(items()).drop(from: view, above: true) } }
+            return icon(name, help) { [weak self] in if let view = self?.buttons[control] { NSMenu.brief(items()).drop(from: view, above: true) } }
         }
         switch control {
         case .play: return PlayButton(side: metrics.play, points: metrics.playPoints)
         case .skipBack: return holding(Self.arrow("gobackward", "Player.Seek.BackSeconds"), "Back " + seconds("Player.Seek.BackSeconds"), forward: false) { Player.shared.skip(forward: false) }
         case .skipForward: return holding(Self.arrow("goforward", "Player.Seek.ForwardSeconds"), "Forward " + seconds("Player.Seek.ForwardSeconds"), forward: true) { Player.shared.skip(forward: true) }
         case .previous:
-            let button = holding("backward.fill", "Previous (hold to rewind)", forward: false) { Player.shared.previous() }
+            let button = holding("backward.fill", "Previous, or hold to rewind", forward: false) { Player.shared.previous() }
             button.middle = { Player.shared.stepChapter(forward: false) }
             return button
         case .next:
-            let button = holding("forward.fill", "Next (hold to fast-forward)", forward: true) { Player.shared.next() }
+            let button = holding("forward.fill", "Next, or hold to fast-forward", forward: true) { Player.shared.next() }
             button.middle = { Player.shared.stepChapter(forward: true) }
             return button
         case .time: return TimeButton(width(.time), metrics.side)
@@ -178,7 +179,7 @@ final class TransportRow: NSView {
         case .tracks: return menu("captions.bubble", "Subtitles and audio tracks") { (PlaybackMenus.subtitles().submenu.map(Self.taken) ?? []) + [.separator(), PlaybackMenus.audioTracks()] }
         case .speed: return menu("gauge.with.needle", "Playback speed and pitch") { PlaybackMenus.speed().submenu.map(Self.taken) ?? [] }
         case .open: return menu("folder", "Open") { Self.openings() }
-        case .customise: return menu("slider.horizontal.3", "Customise") { PlaybackMenus.customise().submenu.map(Self.taken) ?? [] }
+        case .customise: return menu("slider.horizontal.3", "Customise Now Playing") { PlaybackMenus.customise().submenu.map(Self.taken) ?? [] }
         case .volume: return VolumeButton(side: metrics.side, points: metrics.points)
         case .share: return icon("square.and.arrow.up", "Share") { [weak self] in Actions.share(from: self?.buttons[.share]) }
         case .lyrics:
@@ -217,19 +218,22 @@ final class TransportRow: NSView {
             case .volume:
                 button.set(player.castsTo == nil ? VolumeSlider.symbol(player.volume, player.isMuted) : "tv", player.castsTo.map { "Audio, playing on \($0)" } ?? "Audio and devices")
                 button.setAccessibilityValue(player.isMuted ? "Muted" : "\(player.volume)%")
-            case .queue: button.isOn = panel == .queue
-            case .lyrics: button.isOn = panel == .lyrics
-            case .settings: button.isOn = panel == .settings
+            case .queue: (button.isOn, button.hint) = (panel == .queue, panel == .queue ? "Hide queue" : "Show queue")
+            case .lyrics: (button.isOn, button.hint) = (panel == .lyrics, panel == .lyrics ? "Hide lyrics" : "Show lyrics")
+            case .settings: (button.isOn, button.hint) = (panel == .settings, panel == .settings ? "Hide settings" : "Show settings")
+            case .compactOverlay: button.hint = PopOut.shared.isShown ? "Close pop-out player" : "Open pop-out player"
             case .shuffle:
                 button.isOn = player.queue.isShuffling
+                button.hint = button.isOn ? "Turn off shuffle" : "Shuffle"
                 button.setAccessibilityValue(button.isOn ? "On" : "Off")
             case .repeats:
                 button.set(player.queue.repeats == .one ? "repeat.1" : "repeat", ["Repeat off", "Repeat all", "Repeat one"][Int(player.queue.repeats.rawValue)])
+                button.hint = PlaybackMenus.repeatHint
                 button.isOn = player.queue.repeats != .off
-            case .fit: button.isOn = Picture.shared.fills
+            case .fit: (button.isOn, button.hint) = (Picture.shared.fills, Picture.shared.fills ? "Fit in window" : "Zoom to fill")
             case .previous: button.isEnabled = player.queue.canStep.previous || player.now != nil
             case .next: button.isEnabled = player.hasNext
-            case .fullScreen: button.set(isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", isFullScreen ? "Exit full screen" : "Full screen")
+            case .fullScreen: button.set(isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", isFullScreen ? "Exit full screen" : "Enter full screen")
             default: break
             }
         }
@@ -237,16 +241,8 @@ final class TransportRow: NSView {
 
     // MARK: The rest of them
 
-    /// Everything that can be done here, for the button at the end and for a secondary click.
-    func menu(all: Bool) -> NSMenu {
-        let controls = all ? chosen.controls(chosen.left + chosen.center + chosen.right + chosen.overflow).filter { ![.play, .time].contains($0) } : dropped
-        var items = controls.flatMap { $0.menuItems() }
-        let titles = Set(items.map(\.title))
-        let rest = PlaybackMenus.short().filter { $0.isSeparatorItem || !titles.contains($0.title) }
-        if !items.isEmpty { items.append(.separator()) }
-        items += rest
-        return NSMenu(items.reduce(into: []) { if !($1.isSeparatorItem && ($0.last?.isSeparatorItem ?? true)) { $0.append($1) } })
-    }
+    /// For the button at the end, with what there was no room for, and for a secondary click, with what the buttons do as well.
+    func menu(all: Bool) -> NSMenu { PlaybackMenus.short(Set(all ? TransportControl.allCases.filter(\.applies) : dropped)) }
 
     @objc private func showMore() { menu(all: false).drop(from: more, above: true) }
 }

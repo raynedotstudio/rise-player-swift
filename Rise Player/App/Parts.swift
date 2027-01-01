@@ -50,14 +50,16 @@ enum Commands {
         let symbol: String
         let isAvailable: () -> Bool
         let isOn: () -> Bool
+        /// Whether it turns something on and off.
+        let isToggle: Bool
         let run: () -> Void
     }
 
     private(set) static var all: [String: Command] = [:]
 
     static func add(_ id: String, _ title: String, _ symbol: String, available: @escaping () -> Bool = { true },
-                    on: @escaping () -> Bool = { false }, _ run: @escaping () -> Void) {
-        all[id] = Command(title: title, symbol: symbol, isAvailable: available, isOn: on, run: run)
+                    on: (() -> Bool)? = nil, _ run: @escaping () -> Void) {
+        all[id] = Command(title: title, symbol: symbol, isAvailable: available, isOn: on ?? { false }, isToggle: on != nil, run: run)
     }
 
     /// Whether there was such a command, and it could be used.
@@ -75,11 +77,12 @@ enum Menus {
     enum Place { case file, go, view, playback, help }
 
     private static var makers: [Place: [() -> [NSMenuItem]]] = [:]
-    /// For the menu of songs, albums and videos, wherever it is opened.
-    private(set) static var forEntries: [([Entry]) -> [NSMenuItem]] = []
+    /// Where in the menu of songs, albums and videos: in it, or in one of the menus it opens.
+    enum Part { case main, share, more }
+    private static var forEntries: [(part: Part, make: ([Entry]) -> [NSMenuItem])] = []
 
     static func add(to place: Place, _ make: @escaping () -> [NSMenuItem]) { makers[place, default: []].append(make) }
-    static func addForEntries(_ make: @escaping ([Entry]) -> [NSMenuItem]) { forEntries.append(make) }
+    static func addForEntries(_ part: Part, _ make: @escaping ([Entry]) -> [NSMenuItem]) { forEntries.append((part, make)) }
 
     /// What the parts add there, each lot after a line.
     static func items(_ place: Place) -> [NSMenuItem] {
@@ -89,12 +92,7 @@ enum Menus {
         }
     }
 
-    static func items(for entries: [Entry]) -> [NSMenuItem] {
-        forEntries.flatMap { make -> [NSMenuItem] in
-            let items = make(entries)
-            return items.isEmpty ? [] : [.separator()] + items
-        }
-    }
+    static func items(_ part: Part, for entries: [Entry]) -> [NSMenuItem] { forEntries.filter { $0.part == part }.flatMap { $0.make(entries) } }
 }
 
 /// A menu of the menu bar with its own items, and those of the parts after one of them.

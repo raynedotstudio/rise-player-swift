@@ -304,7 +304,7 @@ final class ConcertPage: OnlineHeroPage {
         calendar = commandButton("Add to Calendar", "calendar.badge.plus") { [weak self] in self?.addToCalendar() }
         let item = item
         var more: NSButton!
-        more = commandButton("More", "ellipsis") { Online.menu(item).drop(from: more) }
+        more = commandButton("More", "ellipsis") { Online.menu(item, onPage: true).drop(from: more) }
         hero = HeroView(round: false, symbol: "ticket", buttons: [tickets, calendar, map, station, more]) { [weak self] in
             guard let concert = self?.concert else { return }
             RootViewController.current?.go(.custom(OnlineArtistPage.page(OnlineArtist(provider: .appleMusic, id: concert.artistId ?? "", name: concert.artist))))

@@ -1,67 +1,110 @@
 import AppKit
 
-/// The panes, in the order of the sidebar, with everything the listener can choose.
+/// The panes, in the order of the tabs, and the pages that open from a row in one of them, with everything the
+/// listener can choose.
 @MainActor
 enum SettingsPane: String, CaseIterable {
-    case general, appearance, lists, nowPlaying, popOut, controls, playback, video, lyrics, visualiser, library, online, extensions, about
+    case general, playback, library, personalise, components, about
+    case notifications, behaviour, subtitles, onlineInfo, storage, colours, sidebar, lists, nowPlaying, visualiser, lyrics, popOut
+
+    /// As it was kept, perhaps by a version that had other panes.
+    init?(kept name: String) {
+        let old: [String: SettingsPane] = ["appearance": .personalise, "controls": .playback, "video": .playback, "online": .playback, "extensions": .components]
+        guard let found = SettingsPane(rawValue: name) ?? old[name] else { return nil }
+        self = found
+    }
+
+    /// The pane with the row that opens this one. Those with a tab have none.
+    var parent: SettingsPane? {
+        switch self {
+        case .general, .playback, .library, .personalise, .components, .about: nil
+        case .notifications: .general
+        case .behaviour, .subtitles: .playback
+        case .onlineInfo, .storage: .library
+        case .colours, .sidebar, .lists, .nowPlaying, .visualiser, .lyrics, .popOut: .personalise
+        }
+    }
 
     var title: String {
         switch self {
         case .general: "General"
-        case .appearance: "Appearance"
-        case .lists: "Sidebar & Lists"
-        case .nowPlaying: "Now Playing"
-        case .popOut: "Pop-Out Player"
-        case .controls: "Controls & Shortcuts"
-        case .playback: "Playback & Sound"
-        case .video: "Video & Subtitles"
-        case .lyrics: "Lyrics"
-        case .visualiser: "Visualiser"
-        case .library: "Library & Storage"
-        case .online: "Online & Streaming"
-        case .extensions: "Extensions"
+        case .playback: "Playback"
+        case .library: "Library"
+        case .personalise: "Personalise"
+        case .components: "Components"
         case .about: "About"
+        case .notifications: "Notifications"
+        case .behaviour: "Skipping, Volume and Speed"
+        case .subtitles: "Subtitles"
+        case .onlineInfo: "Artwork and Info"
+        case .storage: "Storage"
+        case .colours: "Artwork Colours"
+        case .sidebar: "Sidebar"
+        case .lists: "Covers and Lists"
+        case .nowPlaying: "Now Playing"
+        case .visualiser: "Visualiser"
+        case .lyrics: "Lyrics"
+        case .popOut: "Pop-Out Player"
         }
     }
 
     var symbol: String {
         switch self {
         case .general: "gearshape"
-        case .appearance: "paintbrush"
-        case .lists: "sidebar.left"
-        case .nowPlaying: "play.circle"
-        case .popOut: "pip"
-        case .controls: "keyboard"
-        case .playback: "speaker.wave.2"
-        case .video: "film"
-        case .lyrics: "quote.bubble"
-        case .visualiser: "waveform.path.ecg"
-        case .library: "internaldrive"
-        case .online: "globe"
-        case .extensions: "puzzlepiece.extension"
+        case .playback: "play.circle"
+        case .library: "books.vertical"
+        case .personalise: "paintbrush"
+        case .components: "puzzlepiece.extension"
         case .about: "info.circle"
+        case .notifications: "bell"
+        case .behaviour: "goforward"
+        case .subtitles: "captions.bubble"
+        case .onlineInfo: "person.text.rectangle"
+        case .storage: "internaldrive"
+        case .colours: "paintpalette"
+        case .sidebar: "sidebar.left"
+        case .lists: "square.grid.2x2"
+        case .nowPlaying: "music.note"
+        case .visualiser: "waveform.path.ecg"
+        case .lyrics: "quote.bubble"
+        case .popOut: "pip"
         }
     }
 
-    /// Without anything in it a pane is left out.
-    static var shown: [SettingsPane] { allCases.filter { $0 != .extensions || !SettingsExtras.groups($0).isEmpty } }
+    /// Where it is, for a setting that was searched for.
+    var path: String { parent.map { "\($0.title) › \(title)" } ?? title }
+
+    /// Those with a tab.
+    static var shown: [SettingsPane] { allCases.filter { $0.parent == nil } }
+    /// The pages that open from its rows.
+    var pages: [SettingsPane] { Self.allCases.filter { $0.parent == self } }
+
+    /// The one that has a row: itself, or a page of it.
+    func holding(_ row: String) -> SettingsPane {
+        let has = { (pane: SettingsPane) in pane.groups().contains { $0.title == row || $0.rows.contains { $0.title == row } } }
+        return has(self) ? self : pages.first(where: has) ?? self
+    }
 
     func groups() -> [SettingsGroup] {
         switch self {
         case .general: Self.generalGroups
-        case .appearance: Self.appearanceGroups
+        case .playback: Self.controlsGroups + Self.soundGroups + Self.videoGroups + Self.onlineGroups
+        case .library: LibrarySettings.groups + Self.serviceGroups
+        case .personalise: Self.personaliseGroups
+        case .components: CoreSettings.groups
+        case .about: AboutSettings.groups
+        case .notifications: Self.notificationGroups
+        case .behaviour: Self.behaviourGroups
+        case .subtitles: Self.subtitleGroups
+        case .onlineInfo: Self.onlineInfoGroups
+        case .storage: LibrarySettings.storage
+        case .colours: Self.colourGroups
+        case .sidebar: Self.sidebarGroups
         case .lists: Self.listsGroups
         case .nowPlaying: Self.nowPlayingGroups
-        case .popOut: Self.popOutGroups
-        case .controls: Self.controlsGroups
-        case .playback: Self.playbackGroups
-        case .video: Self.videoGroups
-        case .lyrics: Self.lyricsGroups
         case .visualiser: VisualiserSettings.groups
-        case .library: LibrarySettings.groups
-        case .online: Self.onlineGroups
-        case .extensions: []
-        case .about: AboutSettings.groups
+        case .lyrics: Self.lyricsGroups
+        case .popOut: Self.popOutGroups
         }
     }
 
@@ -78,38 +121,60 @@ enum SettingsPane: String, CaseIterable {
         ]), SettingsGroup("Window", [
             .toggle("Window.OnTop", "Always on top"),
             .toggle("Window.SongInTitle", "Show the song in the window title", "Also shows in the Dock’s and Window menus"),
-        ]), SettingsGroup("Notifications", [
+        ]), SettingsGroup("App", DefaultPlayer.rows + [
+            .choice("App.Performance", "Memory use", "Low also turns off animated covers. High opens pages faster",
+                    [("Auto", "Automatic"), ("Aggressive", "Low"), ("Balanced", "Medium"), ("Maximum", "High")]),
+            .page(.notifications, "Position and timing"),
+        ]), LibrarySettings.history, SettingsGroup("Reset", [
+            .button("Reset all settings", "Your library, accounts and history are kept", "Reset All…", isDestructive: true) { _ in SettingsReset.askAll() },
+        ])]
+    }
+
+    private static var notificationGroups: [SettingsGroup] {
+        [SettingsGroup("", [
             .choice("Player.NoticeAtBottom", "Position", at: [("Top", false), ("Bottom", true)]),
             .slider("Player.NoticeTimeoutSeconds", "Hide after", "Errors stay until you close them", 0...60) { $0 == 0 ? "Never" : seconds($0) },
             .toggle("Library.ReadingNotice", "Streaming library progress", "While your Apple Music or Spotify library loads"),
-        ]), SettingsGroup("App", DefaultPlayer.rows + [
-            .button("Right-click menu in Finder", "Get Info and Convert are under Services for music and video files. macOS turns them on and off, in Keyboard Shortcuts", "Keyboard Settings…") { _ in
-                Links.open("x-apple.systempreferences:com.apple.Keyboard-Settings.extension")
-            },
-            .choice("App.Performance", "Memory use", "Low also turns off animated covers. High opens pages faster",
-                    [("Auto", "Automatic"), ("Aggressive", "Low"), ("Balanced", "Medium"), ("Maximum", "High")]),
-        ]), SettingsGroup("Reset", [
-            .button("Reset all settings", "Your library, accounts and history are kept", "Reset All…", isDestructive: true) { _ in SettingsReset.askAll() },
         ])]
     }
 
     // MARK: Looks
 
-    private static var appearanceGroups: [SettingsGroup] {
-        let hasTint = { SettingsStore.bool("Look.Tint") }
-        return [SettingsGroup("Theme", [
+    private static var personaliseGroups: [SettingsGroup] {
+        [SettingsGroup("Theme", [
             .choice("App.Theme", "App theme", [("Default", "Use system setting"), ("Light", "Light"), ("Dark", "Dark")]),
             .toggle("Player.AdaptiveAppTheme", "Match artwork on album and artist pages", "Switches to light or dark to suit the cover"),
             accent,
             .choice("Hub.Material", "Window background", [("Mica", "Solid"), ("Tabbed", "Tinted by the desktop"), ("Acrylic", "Translucent")]),
             .slider("Hub.Acrylic.Opacity", "Opacity", 0...100, step: 5) { "\($0)%" }.when { SettingsStore.string("Hub.Material") == "Acrylic" },
+            .page(.colours, "Tint pages and controls to match the cover"),
+        ]), SettingsGroup("Interface", [
+            .page(.sidebar, "Arrange its pages and groups"),
+            .page(.lists, "Corners, row height and columns"),
+            .choice("Hub.TitleIcon", "Page title icon", "Shown to the left of the title at the top of a page", [("None", "None"), ("Regular", "Regular"), ("Colourful", "Colourful")]),
+            .choice("Hub.ButtonsBesideTitle", "Buttons beside the page title", "Automatic moves Shuffle, Play All, Sort and the like beside the title once you scroll down",
+                    [("Automatic", "Automatic"), ("Never", "Never"), ("Always", "Always")]),
             .font("App.Font", "Font", usual: "Default"),
             .button("Restart to use the new font", "Restart Now") { _ in Restart.now() }.shown { Typeface.needsRestart },
             .toggle("Look.Animations", "Animations", "Always off while macOS reduces motion"),
-        ]), SettingsGroup("Artwork colours", [
+        ]), SettingsGroup("Player", [
+            .page(.nowPlaying, "Cover and controls"),
+            .page(.visualiser, "Choose, download and adjust visualisers"),
+            .button("Playback buttons", "Choose which buttons to show, and where", "Customise…") { _ in ControlsEditor.show() },
+            .page(.lyrics, "Sources, font and timing"),
+            .page(.popOut, "Size, position and buttons"),
+        ])]
+    }
+
+    private static var colourGroups: [SettingsGroup] {
+        let hasTint = { SettingsStore.bool("Look.Tint") }
+        return [SettingsGroup("Colour", [
             .toggle("Look.Tint", "Use colours from artwork"),
             .choice("Look.TintColour", "Strength", [("Soft", "Subtle"), ("Normal", "Normal"), ("Vivid", "Vivid")]).when(hasTint),
+            .toggle("Look.HeaderArt", "Blurred artwork at the top of pages"),
         ]), SettingsGroup("Where it shows", [
+            .toggle("Hub.WindowGlaze.Enabled", "Window", "Matches the page you have open").when(hasTint),
+            .slider("Hub.WindowGlaze.Opacity", "Window colour strength", 0...75, step: 5) { "\($0)%" }.when(hasTint).when("Hub.WindowGlaze.Enabled"),
             .toggle("Look.AlbumTint", "Album pages").when(hasTint),
             .toggle("Look.ArtistTint", "Artist pages").when(hasTint),
             .toggle("Look.PlaylistTint", "Playlist pages").when(hasTint),
@@ -118,13 +183,6 @@ enum SettingsPane: String, CaseIterable {
             .toggle("Look.VideoTint", "Playback bar during videos").when(hasTint),
             .toggle("Look.SidebarTint", "Queue and lyrics").when(hasTint),
             .toggle("Look.PopOutTint", "Queue and lyrics in the pop-out player").when(hasTint),
-            .toggle("Hub.WindowGlaze.Enabled", "Window", "Matches the page you have open").when(hasTint),
-            .slider("Hub.WindowGlaze.Opacity", "Window colour strength", 0...75, step: 5) { "\($0)%" }.when(hasTint).when("Hub.WindowGlaze.Enabled"),
-        ]), SettingsGroup("Pages", [
-            .toggle("Look.HeaderArt", "Blurred artwork at the top of pages"),
-            .choice("Hub.TitleIcon", "Page title icon", "Shown to the left of the title at the top of a page", [("None", "None"), ("Regular", "Regular"), ("Colourful", "Colourful")]),
-            .choice("Hub.ButtonsBesideTitle", "Buttons beside the page title", "Automatic moves Shuffle, Play All, Sort and the like beside the title once you scroll down",
-                    [("Automatic", "Automatic"), ("Never", "Never"), ("Always", "Always")]),
         ])]
     }
 
@@ -155,12 +213,16 @@ enum SettingsPane: String, CaseIterable {
         }
     }
 
-    private static var listsGroups: [SettingsGroup] {
-        [SettingsGroup("Sidebar", [
+    private static var sidebarGroups: [SettingsGroup] {
+        [SettingsGroup("", [
             sidebarPages,
             .toggle("Hub.PlaylistsInPane", "Show playlists"),
             .toggle("Hub.ColourfulIcons", "Colourful icons"),
-        ]), SettingsGroup("Covers", [
+        ])]
+    }
+
+    private static var listsGroups: [SettingsGroup] {
+        [SettingsGroup("Covers", [
             .choice("Look.CoverCorners", "Cover corners", [("Square", "Square"), ("Slight", "Slightly rounded"), ("Round", "Rounded"), ("Rounder", "Very rounded")]),
             .choice("Look.ArtistShape", "Artist pictures", [("Round", "Circle"), ("Square", "Same as covers")]),
             .toggle("Look.ServiceLogos", "Streaming service logos"),
@@ -193,16 +255,14 @@ enum SettingsPane: String, CaseIterable {
             .choice("Look.Glow", "Glow around the cover", [("Off", "Off"), ("Steady", "Steady"), ("Beat", "Moves with the beat")]),
             .toggle("Look.ShrinkWhenPaused", "Shrink the cover while paused"),
         ]), SettingsGroup("Controls", [
-            .choice("Look.BarWidth", "Playback bar width", [("Centred", "Centred"), ("Full", "Full width")]),
-            .choice("Look.SeekBar", "Seek bar", [("Thin", "Thin"), ("Normal", "Normal"), ("Thick", "Thick")]),
-            .toggle("Player.TimeOnSeekBar", "Show times beside the seek bar", "Time played on the left, total on the right"),
-            .toggle("Player.TimeRemaining", "Show time left"),
             .toggle("Player.Controls.ShowWhenPaused", "Keep controls visible while paused"),
             .number("Player.Controls.DismissSeconds", "Hide controls after", [0, -1, 1, 2, 3, 5, 10, 30]) {
                 $0 == 0 ? "Never" : $0 < 0 ? "When the pointer leaves" : seconds($0)
             },
-            .toggle("Look.ActionSymbols", "Flash play and skip icons over videos"),
-        ]), SettingsGroup("Queue", [
+            .choice("Look.SeekBar", "Seek bar", [("Thin", "Thin"), ("Normal", "Normal"), ("Thick", "Thick")]),
+            .toggle("Player.TimeOnSeekBar", "Show times beside the seek bar", "Time played on the left, total on the right"),
+            .toggle("Player.TimeRemaining", "Show time left"),
+            .choice("Look.BarWidth", "Playback bar width", [("Centred", "Centred"), ("Full", "Full width")]),
             .toggle("Player.ShuffleRepeatInQueue", "Keep shuffle and repeat in the queue", "Turn off to put them on the bar"),
             .toggle("Player.SidebarLightDismiss", "Click outside to close queue and lyrics", "Doesn’t apply while they’re pinned"),
         ])]
@@ -228,38 +288,42 @@ enum SettingsPane: String, CaseIterable {
     // MARK: Playing
 
     private static var controlsGroups: [SettingsGroup] {
-        let skips = [5, 10, 15, 20, 30]
-        return [SettingsGroup("", [
-            .button("Playback buttons", "Choose which buttons to show, and where", "Customise…") { _ in ControlsEditor.show() },
+        [SettingsGroup("Controls", [
             .button("Keyboard shortcuts", "See and change them", "Edit Shortcuts…") { _ in ShortcutsEditor.show() },
-        ]), SettingsGroup("Skipping", [
+            .page(.behaviour, "Skip lengths, scroll wheel and pausing"),
+        ]), SettingsGroup("Queue", [
+            .toggle("Player.Stream.SmartQueue", "Smart queue", "Adds similar songs when the queue runs out"),
+            LibrarySettings.heldBack,
+            .toggle("Player.QueueFolder", "Play the rest of the folder", "When you open a single file"),
+        ])]
+    }
+
+    private static var behaviourGroups: [SettingsGroup] {
+        let skips = [5, 10, 15, 20, 30]
+        return [SettingsGroup("Skipping", [
             .number("Player.Seek.BackSeconds", "Skip back by", skips, seconds),
             .number("Player.Seek.ForwardSeconds", "Skip forward by", skips, seconds),
             .number("Player.Seek.HoldSeconds", "Skip while holding a button", [1, 3, 5, 10], seconds),
             .toggle("Player.PreviousRestarts", "Previous restarts the song", "Press twice for the song before"),
         ]), SettingsGroup("Mouse and volume", [
             .choice("Player.Wheel", "Scroll wheel", [("Nothing", "Do nothing"), ("Volume", "Change volume"), ("Skip", "Skip back or forward")]),
-            .choice("Player.VideoClick", "Click a video", [("PlayPause", "Play or pause"), ("Nothing", "Do nothing")]),
-            .choice("Player.VideoDoubleClick", "Double-click a video", [("Skip", "Skip back or forward"), ("FullScreen", "Full screen"), ("Nothing", "Do nothing")]),
             .number("Player.VolumeStep", "Volume step", "When you use the keyboard or scroll wheel", [1, 2, 5, 10]) { "\($0)%" },
-        ])]
-    }
-
-    private static var playbackGroups: [SettingsGroup] {
-        [SettingsGroup("Sound", [
-            device,
-            .number("Player.Volume.BoostPercent", "Volume boost", "Lets the volume go above 100%", [0, 25, 50, 75, 100]) { $0 == 0 ? "Off" : "Up to \(100 + $0)%" },
-            .toggle("Player.SmartVolume", "Even out volume", "Plays every song at about the same loudness. Apple Music and Spotify songs are only turned down, never up"),
-            .toggle("Player.Crossfade.Enabled", "Crossfade", "Fade out at the end of a track while the next one fades in"),
-            .slider("Player.Crossfade.Seconds", "Length", 1...12, seconds).when("Player.Crossfade.Enabled"),
-            preset,
-            .command("equaliser", "Equaliser", "Set each band yourself", "Open Equaliser"),
-        ]), SettingsGroup("Queue", [
-            .toggle("Player.QueueFolder", "Play the rest of the folder", "When you open a single file"),
-            .toggle("Player.Stream.SmartQueue", "Smart queue", "Adds similar songs when the queue runs out"),
         ]), SettingsGroup("Speed and pausing", [
             .toggle("Player.Speed.Keep", "Remember playback speed"),
             .choice("Player.PauseMinimised", "Pause while minimised", [("Never", "Never"), ("Video", "Videos only"), ("Always", "Always")]),
+        ])]
+    }
+
+    private static var soundGroups: [SettingsGroup] {
+        [SettingsGroup("Sound", [
+            device,
+            .toggle("Player.SmartVolume", "Even out volume", "Plays every song at about the same loudness. Apple Music and Spotify songs are only turned down, never up"),
+            .number("Player.Volume.BoostPercent", "Volume boost", "Lets the volume go above 100%", [0, 25, 50, 75, 100]) { $0 == 0 ? "Off" : "Up to \(100 + $0)%" },
+            .toggle("Player.Crossfade.Enabled", "Crossfade", "Fade out at the end of a track while the next one fades in"),
+            .slider("Player.Crossfade.Seconds", "Length", 1...12, seconds).when("Player.Crossfade.Enabled"),
+        ]), SettingsGroup("Sound effects", [
+            preset,
+            .command("equaliser", "Equaliser", "Set each band yourself", "Open Equaliser"),
         ])]
     }
 
@@ -306,15 +370,24 @@ enum SettingsPane: String, CaseIterable {
 
     private static var videoGroups: [SettingsGroup] {
         [SettingsGroup("Video", [
-            .toggle("Player.Video.Fill", "Crop videos to fill the window"),
             .choice("Player.Video.AutoResize", "Resize the window to fit the video", [("never", "Never"), ("always", "For every video"), ("launch", "For the first video")]),
+            .toggle("Player.Video.Fill", "Crop videos to fill the window"),
             .toggle("Player.Video.Hardware", "Hardware acceleration", "Turn off if videos flicker or look wrong"),
             .choice("Player.DiscStart", "Start discs from", [("Menu", "The menu"), ("Film", "The film")]),
-        ]), SettingsGroup("Languages", [
-            LanguageList.row("Player.Tracks.PreferredAudio", "Audio language"),
+        ]), SettingsGroup("Languages and subtitles", [
+            .page(.subtitles, "Font, colour, background and position"),
             LanguageList.row("Player.Tracks.PreferredSubtitles", "Subtitle language"),
+            LanguageList.row("Player.Tracks.PreferredAudio", "Audio language"),
             .toggle("Player.Subtitles.EmbedExternal", "Save subtitles into the video file", "Adds any subtitle file you load to the video itself"),
-        ]), SettingsGroup("Subtitles", [
+        ]), SettingsGroup("Video controls", [
+            .choice("Player.VideoClick", "Click a video", [("PlayPause", "Play or pause"), ("Nothing", "Do nothing")]),
+            .choice("Player.VideoDoubleClick", "Double-click a video", [("Skip", "Skip back or forward"), ("FullScreen", "Full screen"), ("Nothing", "Do nothing")]),
+            .toggle("Look.ActionSymbols", "Flash play and skip icons over videos"),
+        ])]
+    }
+
+    private static var subtitleGroups: [SettingsGroup] {
+        [SettingsGroup("Text", [
             .wide("", words: "subtitle preview") {
                 let made = SubtitlePreview()
                 let behind = NSSegmentedControl(labels: ["Picture", "Accent Colour"], trackingMode: .selectOne, target: nil, action: nil)
@@ -334,7 +407,7 @@ enum SettingsPane: String, CaseIterable {
             .slider("Subtitle.OutlineSize", "Outline thickness", 0...10) { "\($0)" }.when("Subtitle.Outline"),
             .slider("Subtitle.ShadowDepth", "Shadow", 0...10) { $0 == 0 ? "Off" : "\($0)" },
             .slider("Subtitle.BlurRadius", "Shadow blur", 0...30) { "\($0)" }.when { SettingsStore.int("Subtitle.ShadowDepth") > 0 },
-        ]), SettingsGroup("Subtitle background and position", [
+        ]), SettingsGroup("Background and position", [
             .toggle("Subtitle.Background", "Background box"),
             .namedColour("Subtitle.BackgroundColour", "Background colour").when("Subtitle.Background"),
             .slider("Subtitle.BackgroundOpacity", "Background opacity", 0...100, step: 5) { "\($0)%" }.when("Subtitle.Background"),
@@ -398,25 +471,33 @@ enum SettingsPane: String, CaseIterable {
 
     private static var onlineGroups: [SettingsGroup] {
         let streams = "Player.Stream.Enabled"
-        let pictures = "Internet.ArtistArt"
-        return [SettingsGroup("Music services", [
-            .wide("Accounts", words: "apple music spotify sign in out") { (AccountsView(inset: 0), {}) }.shown { Commands.all["streaming.accounts"] != nil },
-            .choice("Streaming.FirstService", "Stream with", "Plays songs from this service when it has them, and searches it first",
-                    [("Automatic", "Each song’s own service"), ("AppleMusic", "Apple Music"), ("Spotify", "Spotify")]),
-            .choice("Streaming.Explore", "Explore page", "What it shows when you open Rise", [("AppleMusic", "Apple Music"), ("Spotify", "Spotify"), ("Together", "Everything together")]),
-        ]), SettingsGroup("Online playback", [
+        return [SettingsGroup("Online playback", [
             .toggle(streams, "Play from the internet", "Apple Music, Spotify, YouTube and other links"),
             .choice("Player.Stream.Quality", "Video quality", "For YouTube and other online videos",
                     [("auto", "Best available"), ("1080", "Up to 1080p"), ("720", "Up to 720p"), ("audio", "Audio only")]).when(streams),
             .toggle("Player.Stream.BrowserCookies", "Use my Safari sign-in", "Lets you play age-restricted and members-only videos. macOS only allows this for apps with Full Disk Access").when(streams),
             .button("Online videos need yt-dlp", "Install yt-dlp and add it to your PATH", "Get yt-dlp") { _ in Links.open("https://github.com/yt-dlp/yt-dlp/wiki/Installation") }
                 .when(streams).shown { !YtDlp.isInstalled },
-        ]), SettingsGroup("Artwork and info from the internet", note: "Artist and album names are sent to online services.", [
+        ])]
+    }
+
+    private static var onlineInfoGroups: [SettingsGroup] {
+        let pictures = "Internet.ArtistArt"
+        return [SettingsGroup("", note: "Artist and album names are sent to online services.", [
             .toggle(pictures, "Artist pictures", "Found by name, for artists who don’t have one"),
             .toggle("Library.AnimatedArt", "Animated covers", "From Apple Music, for albums and artists that have them"),
             .toggle("Internet.ArtistInfo", "Artist biographies").when(pictures),
             .toggle("Internet.AlbumInfo", "Album descriptions").when(pictures),
             .toggle("Internet.SimilarArtists", "Suggest artists I don’t have", "When off, similar artists only come from your library").when(pictures),
+        ])]
+    }
+
+    private static var serviceGroups: [SettingsGroup] {
+        [SettingsGroup("Music services", [
+            .wide("Accounts", words: "apple music spotify sign in out") { (AccountsView(inset: 0), {}) }.shown { Commands.all["streaming.accounts"] != nil },
+            .choice("Streaming.FirstService", "Stream with", "Plays songs from this service when it has them, and searches it first",
+                    [("Automatic", "Each song’s own service"), ("AppleMusic", "Apple Music"), ("Spotify", "Spotify")]),
+            .choice("Streaming.Explore", "Explore page", "What it shows when you open Rise", [("AppleMusic", "Apple Music"), ("Spotify", "Spotify"), ("Together", "Everything together")]),
         ])]
     }
 

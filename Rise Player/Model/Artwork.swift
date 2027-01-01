@@ -5,7 +5,7 @@ import QuickLookThumbnailing
 /// The covers of songs and the stills of videos, read once and kept small.
 final class Artwork: @unchecked Sendable {
     static let shared = Artwork()
-    private let pictures = NSCache<NSString, NSImage>()
+    private let pictures = Kept()
     private let lock = NSLock()
     private var without: Set<String> = []
     private var accents: [String: NSColor?] = [:]
@@ -21,54 +21,67 @@ final class Artwork: @unchecked Sendable {
         NotificationCenter.default.addObserver(forName: .settingChanged, object: "App.Performance", queue: .main) { _ in Artwork.shared.followPlan() }
     }
 
-    private func followPlan() { pictures.totalCostLimit = Performance.plan.coverBytes }
+    private func followPlan() { pictures.most = Performance.plan.coverBytes }
+
+    /// Those on the screen stay.
+    func forgetPictures() { pictures.removeAll() }
 
     /// The covers are read again where they are shown next.
     func forgetAll() {
-        pictures.removeAllObjects()
+        pictures.forgetAll()
         forgetMissing()
     }
 
-    private func key(_ path: String, _ large: Bool) -> String { (large ? "L" : "S") + path }
-
-    /// The picture if it is at hand, so that a list scrolls without a flash.
-    func ready(_ path: String, large: Bool = false) -> NSImage? { pictures.object(forKey: key(path, large) as NSString) }
-
-    fileprivate func keptPicture(_ key: String) -> NSImage? { pictures.object(forKey: key as NSString) }
-    fileprivate func keep(_ picture: NSImage, _ key: String) {
-        pictures.setObject(picture, forKey: key as NSString, cost: Int(picture.size.width * picture.size.height * 4))
+    /// How large it is shown: in a row, on a card, or as large as it gets.
+    enum Size: Int, CaseIterable {
+        case row = 128, card = 400, large = 1200
     }
 
-    func picture(for path: String, large: Bool = false) async -> NSImage? {
-        let key = key(path, large)
-        if let known = pictures.object(forKey: key as NSString) { return known }
+    private func key(_ path: String, _ size: Size) -> String { "\(size.rawValue) \(path)" }
+
+    /// The picture if it is at hand, so that a list scrolls without a flash. A larger one does for a row, too.
+    func ready(_ path: String, _ size: Size = .card) -> NSImage? { keptPicture(key(path, size)) ?? (size == .row ? keptPicture(key(path, .card)) : nil) }
+
+    fileprivate func keptPicture(_ key: String) -> NSImage? { pictures[key] }
+    fileprivate func keep(_ picture: NSImage, _ key: String) {
+        pictures.add(picture, key)
+    }
+
+    func picture(for path: String, _ size: Size = .card) async -> NSImage? {
+        let key = key(path, size), isLarge = size == .large
+        if let known = ready(path, size) { return known }
         if let cover = Outside.shared.cover(of: path) { return cover }
         if lock.withLock({ without.contains(key) }) { return nil }
-        let pixels = large ? 1200 : 400
+        let pixels = size.rawValue
         let found: NSImage?
         if OnlineArtwork.has(path) {
             found = await OnlineArtwork.data(of: path, pixels: pixels).flatMap { Self.shrink($0, to: pixels) }
         } else if path.contains("://") {
             return nil
         } else if Core.isVideo(path) {
-            let kept = large ? nil : PictureStore.file(for: path, video: true)
-            if let picture = kept.flatMap(PictureStore.read) {
+            let kept = isLarge ? nil : PictureStore.file(for: path, video: true)
+            if let picture = kept.flatMap({ PictureStore.read($0, pixels) }) {
                 found = picture
             } else {
-                found = await still(path, pixels)
-                if let kept, let found { PictureStore.write(found, to: kept) }
+                // The one that is kept does for cards as well.
+                let still = await still(path, max(pixels, Size.card.rawValue))
+                if let kept, let still { PictureStore.write(still, to: kept) }
+                found = size == .row ? kept.flatMap { PictureStore.read($0, pixels) } ?? still : still
             }
         } else {
             found = await onQueue {
-                let kept = large ? nil : PictureStore.file(for: path, video: false)
-                if let picture = kept.flatMap(PictureStore.read) { return picture }
-                let picture = Self.cover(path).flatMap { Self.shrink($0, to: pixels) }
-                if let kept, let picture { PictureStore.write(picture, to: kept) }
-                return picture
+                let kept = isLarge ? nil : PictureStore.file(for: path, video: false)
+                if let picture = kept.flatMap({ PictureStore.read($0, pixels) }) { return picture }
+                guard let data = Self.cover(path) else { return nil }
+                if let kept, let card = Self.shrink(data, to: Size.card.rawValue) {
+                    PictureStore.write(card, to: kept)
+                    if size == .card { return card }
+                }
+                return Self.shrink(data, to: pixels)
             }
         }
         if let found {
-            pictures.setObject(found, forKey: key as NSString, cost: Int(found.size.width * found.size.height * 4))
+            keep(found, key)
         } else {
             lock.withLock { _ = without.insert(key) }
         }
@@ -79,9 +92,9 @@ final class Artwork: @unchecked Sendable {
     func forget(_ path: String) {
         lock.withLock {
             accents[path] = nil
-            without.subtract([key(path, true), key(path, false)])
+            without.subtract(Size.allCases.map { key(path, $0) })
         }
-        for large in [true, false] { pictures.removeObject(forKey: key(path, large) as NSString) }
+        for size in Size.allCases { pictures.remove(key(path, size)) }
     }
 
     /// Files may have been given covers since.
@@ -119,18 +132,12 @@ final class Artwork: @unchecked Sendable {
         return nil
     }
 
-    static func shrink(_ data: Data, to pixels: Int) -> NSImage? {
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: pixels,
-                                        kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true]
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-    }
+    static func shrink(_ data: Data, to pixels: Int) -> NSImage? { NSImage.shared(data, atMost: pixels) }
 
     private func still(_ path: String, _ pixels: Int) async -> NSImage? {
         let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: pixels, height: pixels),
                                                    scale: 1, representationTypes: .thumbnail)
-        return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
+        return (try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).cgImage).flatMap(NSImage.shared)
     }
 }
 
@@ -155,10 +162,7 @@ enum PictureStore {
         return (video ? folders.stills : folders.covers) + "/mac-" + String(hash, radix: 16) + ".jpg"
     }
 
-    static func read(_ file: String) -> NSImage? {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: file)) else { return nil }
-        return Artwork.shrink(data, to: 400)
-    }
+    static func read(_ file: String, _ pixels: Int) -> NSImage? { NSImage.shared(file: file, atMost: pixels) }
 
     static func write(_ picture: NSImage, to file: String) {
         guard let image = picture.cgImage(forProposedRect: nil, context: nil, hints: nil),
@@ -174,30 +178,30 @@ enum PictureStore {
 extension Artwork {
     private static func key(_ item: GridItem) -> String? { item.picture ?? (item.collage.isEmpty ? item.art : "collage:" + item.collage.joined(separator: "|")) }
 
-    func ready(_ item: GridItem) -> NSImage? {
+    func ready(_ item: GridItem, _ size: Size = .card) -> NSImage? {
         guard let key = Self.key(item) else { return nil }
-        return ready(key)
+        return ready(key, size)
     }
 
     /// What a card shows: a picture somebody chose, the covers of what is in it, or its own cover.
-    func picture(for item: GridItem) async -> NSImage? {
-        if let chosen = item.picture { return await file(chosen) }
-        guard !item.collage.isEmpty else { return await item.art.asyncMap { await self.picture(for: $0) } ?? nil }
+    func picture(for item: GridItem, _ size: Size = .card) async -> NSImage? {
+        if let chosen = item.picture { return await file(chosen, size) }
+        guard !item.collage.isEmpty else { return await item.art.asyncMap { await self.picture(for: $0, size) } ?? nil }
         return await collage(item.collage)
     }
 
     /// A picture file, which is not a song with one in it.
-    func file(_ path: String, large: Bool = false) async -> NSImage? {
-        let key = (large ? "L" : "S") + path
-        if let known = keptPicture(key) { return known }
-        let found = await Task.detached { (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { Artwork.shrink($0, to: large ? 1200 : 400) } }.value
+    func file(_ path: String, _ size: Size = .card) async -> NSImage? {
+        let key = key(path, size)
+        if let known = ready(path, size) { return known }
+        let found = await Task.detached { NSImage.shared(file: path, atMost: size.rawValue) }.value
         if let found { keep(found, key) }
         return found
     }
 
     /// Four covers in a square, or the first when there are fewer that differ.
     func collage(_ paths: [String]) async -> NSImage? {
-        let key = "Scollage:" + paths.joined(separator: "|")
+        let key = key("collage:" + paths.joined(separator: "|"), .card)
         if let known = keptPicture(key) { return known }
         var found: [NSImage] = []
         for path in paths where found.count < 4 {
@@ -208,10 +212,9 @@ extension Artwork {
             return found.first
         }
         let pictures = found
-        let made: NSImage = await Task.detached {
+        let made = await Task.detached { () -> NSImage? in
             let side = 200
-            let context = CGContext(data: nil, width: side * 2, height: side * 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            return NSImage.shared(side * 2, side * 2) { context in
             for (place, picture) in pictures.enumerated() {
                 guard let image = picture.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
                 let square = CGRect(x: place % 2 * side, y: (1 - place / 2) * side, width: side, height: side)
@@ -222,9 +225,9 @@ extension Artwork {
                 context.draw(image, in: CGRect(x: square.midX - size.width / 2, y: square.midY - size.height / 2, width: size.width, height: size.height))
                 context.restoreGState()
             }
-            return NSImage(cgImage: context.makeImage()!, size: NSSize(width: side * 2, height: side * 2))
+            }
         }.value
-        keep(made, key)
+        if let made { keep(made, key) }
         return made
     }
 }
@@ -233,5 +236,66 @@ private extension Optional {
     func asyncMap<T>(_ work: (Wrapped) async -> T) async -> T? {
         guard let self else { return nil }
         return await work(self)
+    }
+}
+
+/// The pictures used last, up to so many bytes, and any other for as long as something shows it. `NSCache` goes far past its limit.
+private final class Kept: @unchecked Sendable {
+    private struct Item { var picture: NSImage; var bytes: Int; var used: UInt64 }
+    private let lock = NSLock()
+    private var items: [String: Item] = [:]
+    private let shown = NSMapTable<NSString, NSImage>.strongToWeakObjects()
+    private var total = 0
+    private var clock: UInt64 = 0
+    var most = 12 << 20 { didSet { lock.withLock { trim() } } }
+
+    subscript(key: String) -> NSImage? {
+        lock.withLock {
+            clock += 1
+            if items[key] != nil {
+                items[key]!.used = clock
+                return items[key]!.picture
+            }
+            return shown.object(forKey: key as NSString)
+        }
+    }
+
+    func add(_ picture: NSImage, _ key: String) {
+        lock.withLock {
+            drop(key)
+            clock += 1
+            let bytes = Int(picture.size.width * picture.size.height * 4)
+            items[key] = Item(picture: picture, bytes: bytes, used: clock)
+            shown.setObject(picture, forKey: key as NSString)
+            total += bytes
+            trim()
+        }
+    }
+
+    func remove(_ key: String) {
+        lock.withLock {
+            drop(key)
+            shown.removeObject(forKey: key as NSString)
+        }
+    }
+
+    func removeAll() {
+        lock.withLock {
+            items = [:]
+            total = 0
+        }
+    }
+
+    func forgetAll() {
+        removeAll()
+        lock.withLock { shown.removeAllObjects() }
+    }
+
+    private func drop(_ key: String) { if let old = items.removeValue(forKey: key) { total -= old.bytes } }
+
+    /// Down to a little under the limit, so that not every picture that comes has another looked for.
+    private func trim() {
+        guard total > most else { return }
+        for (key, _) in items.sorted(by: { $0.value.used < $1.value.used }) where total > most * 4 / 5 { drop(key) }
     }
 }

@@ -145,7 +145,7 @@ final class PictureWell: NSView {
 
     private func press() {
         guard path != nil else { return choose() }
-        NSMenu([ActionItem("Change Cover…", "photo") { [weak self] in self?.choose() }, ActionItem("Remove Cover", "minus.circle") { [weak self] in self?.path = nil }]).drop(from: self)
+        NSMenu([ActionItem("Change Cover…", Icon.picture) { [weak self] in self?.choose() }, ActionItem("Remove Cover", Icon.remove) { [weak self] in self?.path = nil }]).drop(from: self)
     }
 
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { press() } }

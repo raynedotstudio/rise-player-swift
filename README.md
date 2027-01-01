@@ -25,6 +25,24 @@ Clone `rise-player-core` beside this repository (or set `RISE_CORE_DIR`), then o
 Before macOS 26 there is no Liquid Glass, so floating panels are blurred instead (`GlassView`). Debug
 builds show those on newer versions when `RISE_PLAIN_PANELS` is set.
 
+To make a disk image to install it from, run `scripts/make-dmg.sh`. It puts `Rise-Player-<version>.dmg` in
+`build/dmg/`, with the background for that kind of version from `scripts/dmg/`.
+
+## Versions
+
+The app and the core each have their own version, made of the year, the month and a build number. It only changes
+when that part does, and never goes back to a lower number.
+
+| Version | Shown as |
+| --- | --- |
+| `27.1.100` | 27.1 Alpha |
+| `27.1.101` to `27.1.199` | 27.1 Experimental 1, 2 and so on |
+| `27.1.201` to `27.1.299` | 27.1 Preview 1, 2 and so on |
+| `27.1.300` | 27.1, the release |
+| `27.1.301` | 27.1.1, the first fix |
+
+To change it, set **Marketing Version** in the target's build settings. The build number follows it.
+
 ## Finding your way
 
 | Folder | What is in it |
@@ -40,7 +58,8 @@ builds show those on newer versions when `RISE_PLAIN_PANELS` is set.
 | `Parts` | Where each area adds its pages, commands and menus as the app starts |
 | `Support` | Looks, small views and notices |
 
-`AppIcon.icon` and `AppIconBeta.icon` open in Icon Composer. Debug builds have the beta icon.
+`AppIcon.icon`, `AppIconBeta.icon` and `AppIconAlpha.icon` open in Icon Composer. Debug builds have the beta icon.
+Disk images have the alpha icon for alpha and experimental versions, and the beta icon for previews.
 
 To try something without touching your own library, set `RISE_DATA_DIR` to an empty folder.
 

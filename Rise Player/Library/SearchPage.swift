@@ -19,9 +19,13 @@ enum OnlineSearch {
 }
 
 /// What to look at before anything is searched for, and then what was found.
-final class SearchPage: GridPage {
+final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
     private var query: String
     private var genre: String?
+    private let field = SearchBox()
+    /// A genre is a page about one thing too.
+    var findsIn: String? { genre == nil ? nil : "Genre" }
+    private var wanted = Wanted()
     private var filter = "all"
     private var sort = Sort(by: "title")
     private var turn = 0
@@ -67,7 +71,13 @@ final class SearchPage: GridPage {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        setHeader(PageHeader("Search", page: "search", symbol: "magnifyingglass", buttons: []))
+        field.placeholderString = "Artists, Songs, Albums and More"
+        field.setAccessibilityLabel("Search")
+        field.stringValue = query
+        field.delegate = self
+        field.target = self
+        field.action = #selector(typed)
+        setHeader(PageHeader("Search", page: "search", symbol: "magnifyingglass", buttons: [field]))
         super.loadView()
         NotificationCenter.default.addObserver(self, selector: #selector(settingChanged(_:)), name: .settingChanged, object: nil)
     }
@@ -78,11 +88,52 @@ final class SearchPage: GridPage {
 
     private var isSearching: Bool { genre != nil || !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    // MARK: The field
+
+    /// Ready to be typed in, with what is there chosen.
+    func begin() {
+        if genre != nil { browse(nil) }
+        view.window?.makeFirstResponder(field)
+    }
+
+    func controlTextDidChange(_ obj: Notification) { typed() }
+    @objc private func typed() { RootViewController.current?.go(.search(field.stringValue)) }
+
+    func controlTextDidEndEditing(_ obj: Notification) { record() }
+
+    private func record() {
+        if !query.trimmingCharacters(in: .whitespaces).isEmpty { _ = Settings.shared.call("searches.record", ["search": query]) }
+    }
+
+    /// Return leaves the field for the results, and Escape searches for nothing.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)) where !field.stringValue.isEmpty: view.window?.makeFirstResponder(grid)
+        case #selector(NSResponder.cancelOperation(_:)):
+            if textView.string.isEmpty { view.window?.makeFirstResponder(grid) }
+            field.stringValue = ""
+            typed()
+        default: return false
+        }
+        return true
+    }
+
+    /// Looks among what there is of a genre.
+    func find(_ text: String) {
+        let new = Wanted(text)
+        guard new != wanted else { return }
+        wanted = new
+        reload()
+    }
+
     func search(_ text: String) {
+        if field.stringValue != text { field.stringValue = text }
         guard text != query || genre != nil else { return }
-        if genre != nil, text.isEmpty { return }
+        let wasGenre = genre != nil
         query = text
         genre = nil
+        wanted = Wanted()
+        if wasGenre { RootViewController.current?.findChanged() }
         // What is typed is looked for once it rests, as every letter would ask for the whole library.
         searching?.cancel()
         searching = Task { [weak self] in
@@ -93,10 +144,12 @@ final class SearchPage: GridPage {
 
     private func browse(_ name: String?) {
         genre = name
+        wanted = Wanted()
         filter = "all"
         kindControl.selectedSegment = 0
         goTo(0)
         reload()
+        RootViewController.current?.findChanged()
     }
 
     @objc private func pickKind(_ sender: NSSegmentedControl) { pick(Self.kinds[sender.selectedSegment].0) }
@@ -116,6 +169,7 @@ final class SearchPage: GridPage {
 
     private func dress() {
         pageHeader?.text = genre ?? "Search"
+        field.isHidden = genre != nil
         guard isSearching else {
             pageHeader?.extra = nil
             return
@@ -238,6 +292,7 @@ final class SearchPage: GridPage {
             let title = found.service.map { "\(Self.title(part.category)) on \($0)" } ?? Self.title(part.category)
             sections.append(GridSection(title: isOverview || part.isOnline ? title : nil, style: Self.style(part.category), items: found.items.prefix(part.take).map(remembering),
                                         isStrip: isOverview && part.category != "songs",
+                                        logo: found.service.flatMap { name in Service.allCases.first { $0.name == name } }.flatMap { ServiceLogo.image($0.rawValue, 18) },
                                         action: part.hasMore ? ("Show All", { [weak self] in self?.pick(part.category) }) : nil))
         }
         show(sections, empty: EmptyView("magnifyingglass", "No results", "Try a different search, or change the filter."))
@@ -251,21 +306,21 @@ final class SearchPage: GridPage {
     // MARK: A genre
 
     private func showGenre(_ genre: String) {
-        let turn = turn, filter = filter, sort = sort
+        let turn = turn, filter = filter, sort = sort, wanted = wanted
         var scope = Scope()
         scope.filter.genre = genre
         let pickAll = { [weak self] (kind: String) in self?.pick(kind) ?? () }
         for (place, kind) in Self.kinds.enumerated() { kindControl.setEnabled(kind.0 != "playlists", forSegment: place) }
         Task { [scope] in
             let kinds: [Section] = [.songs, .albums, .artists, .videos].filter { filter == "all" || filter == $0.rawValue }
-            let found = await Library.shared.ask { catalog in kinds.map { ($0.rawValue, catalog.entries($0, sort: sort, scope: scope)) } } ?? []
+            let found = await Library.shared.ask { catalog in kinds.map { ($0.rawValue, catalog.entries($0, sort: sort, scope: scope).filter(wanted.fits)) } } ?? []
             guard turn == self.turn else { return }
             let isOverview = filter == "all"
             show(found.map { kind, entries in
                 let limit = !isOverview ? entries.count : kind == "songs" ? 8 : 12
                 return GridSection(title: Self.title(kind), style: Self.style(kind), items: items(kind, Array(entries.prefix(limit))), isStrip: isOverview && kind != "songs",
                                    action: entries.count > limit ? ("Show All", { pickAll(kind) }) : nil)
-            }, empty: EmptyView("magnifyingglass", "No results", "Try a different search, or change the filter."))
+            }, empty: wanted.isEmpty ? EmptyView("magnifyingglass", "No results", "Try a different search, or change the filter.") : noneFound())
         }
     }
 
@@ -287,7 +342,7 @@ final class SearchPage: GridPage {
             let searches = Settings.shared.call("searches.recent") as? [String] ?? []
             let pills = searches.map { text in
                 GridItem(title: text, subtitle: "", art: nil, symbol: "clock", open: { RootViewController.current?.go(.search(text)) }, play: nil,
-                         menu: { NSMenu([ActionItem("Remove from Recent Searches", "minus.circle") { Self.forget(text) }]) })
+                         menu: { NSMenu([ActionItem("Remove from Recent Searches", Icon.remove) { Self.forget(text) }]) })
             }
             let start = found?.0
             let genres = (start?.genres ?? []).enumerated().map { place, genre -> GridItem in
@@ -317,4 +372,9 @@ final class SearchPage: GridPage {
         _ = Settings.shared.call("searches.forget", ["search": text ?? NSNull()])
         NotificationCenter.default.post(name: .settingChanged, object: "Search.Recent")
     }
+}
+
+/// As wide as a header can lay it out, which goes by what a view asks for.
+private final class SearchBox: NSSearchField {
+    override var fittingSize: NSSize { NSSize(width: 320, height: 28) }
 }

@@ -44,6 +44,7 @@ final class ArtistPage: HeroPage {
         didSet { Settings.shared.keep(view: kept, showsSongs ? "songs" : "albums") }
     }
     override var tintSetting: String { "Look.ArtistTint" }
+    override var findsIn: String? { "Artist" }
 
     init(_ name: String, service: OnlineArtist? = nil, picture: String? = nil) {
         self.name = name
@@ -67,15 +68,15 @@ final class ArtistPage: HeroPage {
         var add: NSButton!, share: NSButton!
         add = commandButton("Add To", "plus") { [weak self] in NSMenu(Actions.addToMenu(self?.playable ?? [], name: self?.name)).drop(from: add) }
         share = commandButton("Share", "square.and.arrow.up") { [name] in
-            NSMenu(OnlineLinks.services.map { id, title in ActionItem(title) { OnlineLinks.share(service: id, kind: "artists", title: name, artist: name, path: nil) } }).drop(from: share)
+            NSMenu(OnlineLinks.services.map { id, title in ActionItem(title) { OnlineLinks.share(service: id, kind: "artists", title: name, artist: name, path: nil) }.logo(id) }).drop(from: share)
         }
         share.isHidden = !Streaming.isOn
         let more = moreButton { [weak self] in
             guard let self else { return nil }
-            if let person = owned.person { return Actions.menu([person], play: { [weak self] in self?.play() }) }
+            if let person = owned.person { return Actions.menu([person], play: { [weak self] in self?.play() }, in: .page) }
             let artist = artist
             return Online.menu(OnlineItem(id: artist.id, title: artist.name, subtitle: "", artworkUrl: nil, externalUrl: nil, previewUrl: nil, duration: 0, trackCount: 0, year: 0,
-                                          kind: .artist, provider: artist.provider, album: ""))
+                                          kind: .artist, provider: artist.provider, album: ""), onPage: true)
         }
         hero = HeroView(round: true, symbol: "music.microphone", buttons: [
             commandButton("Play", "play.fill", primary: true) { [weak self] in self?.play() },
@@ -89,7 +90,7 @@ final class ArtistPage: HeroPage {
         wheel.style = .spinning
         wheel.isDisplayedWhenStopped = false
         view.add(wheel)
-        activate(wheel.centerXAnchor.constraint(equalTo: scroll.centerXAnchor), wheel.topAnchor.constraint(equalTo: view.topAnchor, constant: HeroView.height + 60))
+        activate(wheel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor), wheel.topAnchor.constraint(equalTo: view.topAnchor, constant: hero.height + 60))
     }
 
     private func show(picture: String) {
@@ -279,7 +280,7 @@ final class ArtistPage: HeroPage {
     private func shelf(_ title: String, _ items: [GridItem], _ style: Shelf.Style = .card, beside: [NSView] = [], most: Int = 24) -> Shelf? {
         guard !items.isEmpty else { return nil }
         let key = "artist.\(name).\(title)"
-        let made = Shelf(title, Array(items.prefix(most)), style, beside: beside, more: items.count <= most ? nil : {
+        let made = Shelf(title, Array(items.prefix(most)), style, of: items, beside: beside, more: items.count <= most ? nil : {
             RootViewController.current?.go(.custom(OnlineMorePage.page(title, cards: items, key: key)))
         })
         // It is where the last one of its kind had been scrolled to.
@@ -292,6 +293,36 @@ final class ArtistPage: HeroPage {
         control.selectedSegment = chosen
         control.act { [unowned control] in change(control.selectedSegment) }
         return control
+    }
+
+    private let flights = CoverFlights()
+
+    /// The covers of the discography, by the album: those of its cards, or of the first song of each.
+    private var covers: [(key: String, cover: CoverView, item: NSView)] {
+        let cards = shelves.first { $0.title == "Discography" }?.cards.map { ($0.name, $0.cover, $0 as NSView) } ?? []
+        return (cards + shownRows.map { ($0.song.album, $0.row.cover, $0.row) }).map { ($0.0.lowercased(), $0.1, $0.2) }
+    }
+
+    /// The albums and their songs have the same covers, which fly from one to the other.
+    private func fly(_ change: () -> Void) {
+        guard Motion.isOn, view.window != nil else { return change() }
+        var known: Set<String> = []
+        let old = covers.filter { view.bounds.intersects($0.cover.convert($0.cover.bounds, to: view)) && known.insert($0.key).inserted }.compactMap { flights.seen($0.cover, $0.key) }
+        change()
+        view.layoutSubtreeIfNeeded()
+        let new = covers
+        flights.fly(old, to: new.map { ($0.key, $0.cover) }, over: scroll, in: view, offset: scroll.contentView.bounds.minY)
+        var left = Set(old.map(\.key))
+        for (place, one) in new.enumerated() {
+            let flies = left.remove(one.key) != nil && !one.cover.isHidden
+            (one.item as? Card)?.comeIn(after: Flight.delay(place), withCover: !flies)
+            (one.item as? SongRow)?.comeIn(after: Flight.delay(place), withCover: !flies)
+        }
+    }
+
+    override func didScroll() {
+        super.didScroll()
+        flights.scrolled(scroll.contentView.bounds.minY)
     }
 
     func display() {
@@ -318,7 +349,7 @@ final class ArtistPage: HeroPage {
         let isList = hasSongs && (Self.showsSongs || albums.isEmpty)
         let kind = `switch`(["Albums", "Songs"], isList ? 1 : 0) { [weak self] chosen in
             Self.showsSongs = chosen == 1
-            self?.display()
+            self?.fly { self?.display() }
         }
         kind.isEnabled = !albums.isEmpty
         kind.setAccessibilityLabel("Discography")

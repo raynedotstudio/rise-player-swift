@@ -242,7 +242,8 @@ final class Arrangement {
             let sources: [(Int, String?, String)] = [(0, nil, "All"), (1, "local", "On This Mac")]
                 + services.map { ($0.source == "spotify" ? 4 : 3, $0.source, $0.title) }
             items.append(submenu("Source", nil, sources.map { number, source, title in
-                ActionItem(title, on: source == now) { Settings.shared.set("Library.SourceFilter", number); self.changed() }
+                let item = ActionItem(title, on: source == now) { Settings.shared.set("Library.SourceFilter", number); self.changed() }
+                return number > 2 ? item.logo(source ?? "") : item
             }))
         }
         if section != .videos {
@@ -416,6 +417,7 @@ final class ViewOptions: NSViewController {
         size.numberOfTickMarks = 3
         size.allowsTickMarkValuesOnly = true
         size.setAccessibilityLabel("Card size")
+        size.toolTip = "Card size"
         size.size(130, nil)
         let small = NSImageView(image: symbol("square.fill", 9)), large = NSImageView(image: symbol("square.fill", 16))
         for picture in [small, large] { picture.contentTintColor = .secondaryLabelColor }
