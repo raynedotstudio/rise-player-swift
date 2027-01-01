@@ -77,8 +77,10 @@ final class HeroView: NSView {
                  logos.widthAnchor.constraint(equalToConstant: 40), logos.heightAnchor.constraint(equalToConstant: 16))
         add(tint, lift, column)
         tint.fill(self)
-        lift.size(190, 190)
-        activate(lift.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28), lift.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -28),
+        coverSize = [lift.widthAnchor.constraint(equalToConstant: 190), lift.heightAnchor.constraint(equalToConstant: 190)]
+        coverFoot = lift.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -28)
+        activate(coverSize[0], coverSize[1])
+        activate(lift.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28), coverFoot,
                  column.leadingAnchor.constraint(equalTo: lift.trailingAnchor, constant: 24), column.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
                  middle)
         place.heightAnchor.constraint(equalToConstant: 28).isActive = true
@@ -92,6 +94,8 @@ final class HeroView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private var middle: NSLayoutConstraint!
+    private var coverSize: [NSLayoutConstraint] = []
+    private var coverFoot: NSLayoutConstraint!
     private var column: NSStackView!
 
     private func compact() {
@@ -132,9 +136,15 @@ final class HeroView: NSView {
 
     /// The buttons lose their words where there is no room for them.
     override func layout() {
-        buttons.fit(bounds.width - (isCompact ? 56 : 266))
+        // A small window leaves the words and buttons more of the room, and the cover less.
+        let side: CGFloat = bounds.width < 560 ? 140 : 190, taken = side + 76
+        if !isCompact, coverSize[0].constant != side {
+            coverSize.forEach { $0.constant = side }
+            coverFoot.constant = side < 190 ? -46 : -28
+        }
+        buttons.fit(bounds.width - (isCompact ? 56 : taken))
         if let size = logoImage?.size, size.width > 0, size.height > 0 {
-            let scale = min(min(420, max(bounds.width - 266, 80)) / size.width, 76 / size.height)
+            let scale = min(min(420, max(bounds.width - taken, 80)) / size.width, 76 / size.height)
             logoSize[0].constant = size.width * scale
             logoSize[1].constant = size.height * scale
         }

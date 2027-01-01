@@ -23,7 +23,7 @@ struct CustomPage: Hashable {
     let id: String
     let title: String
     let symbol: String
-    /// The name of its picture in Resources/Sidebar, for colourful icons.
+    /// The name of its tile in `SidebarIcon`, for colourful icons.
     var colourful = ""
     let make: @MainActor () -> PageViewController
 

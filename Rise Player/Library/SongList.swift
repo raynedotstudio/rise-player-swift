@@ -599,23 +599,25 @@ final class SongRow: NSView {
 /// Words that lead somewhere, and look like any others until the pointer is on them.
 final class LinkField: NSTextField {
     var open: () -> Void = {}
+    private let resting: NSColor
 
-    init() {
+    init(_ colour: NSColor = .secondaryLabelColor) {
+        resting = colour
         super.init(frame: .zero)
         isEditable = false
         isSelectable = false
         isBezeled = false
         drawsBackground = false
         font = Typeface.font(12)
-        textColor = .secondaryLabelColor
+        textColor = colour
         lineBreakMode = .byTruncatingTail
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     required init?(coder: NSCoder) { fatalError() }
-    override func mouseEntered(with event: NSEvent) { textColor = .labelColor }
-    override func mouseExited(with event: NSEvent) { textColor = .secondaryLabelColor }
+    override func mouseEntered(with event: NSEvent) { textColor = .controlInk }
+    override func mouseExited(with event: NSEvent) { textColor = resting }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
     /// A click opens it. A drag, or a click that chooses, is for the list.

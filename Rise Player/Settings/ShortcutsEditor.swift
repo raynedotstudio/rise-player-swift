@@ -27,7 +27,7 @@ final class ShortcutsEditor: NSViewController, NSTableViewDataSource, NSTableVie
     override func cancelOperation(_ sender: Any?) { dismiss(nil) }
 
     override func loadView() {
-        view = NSView()
+        view = SheetView { [weak self] in self?.dismiss(nil) }
         view.size(640, nil)
         let title = label("Keyboard Shortcuts", 15, .semibold)
         preset.addItems(withTitles: ["Default", "Custom"])

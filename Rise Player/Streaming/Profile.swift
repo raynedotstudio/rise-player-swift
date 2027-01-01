@@ -7,6 +7,8 @@ final class ProfileButton: NSButton, NSPopoverDelegate {
     private var seen: Any?
     private(set) var popover: NSPopover?
     var isNarrow = false
+    /// Of its picture, and of its symbol where there are no colours.
+    var side: CGFloat = 20, points: CGFloat = 14
 
     init() {
         super.init(frame: .zero)
@@ -32,17 +34,17 @@ final class ProfileButton: NSButton, NSPopoverDelegate {
         let name = service.flatMap { StreamingAccounts.profiles[$0]?.name }
         title = " " + (name ?? "Profile")
         let face = service.flatMap { StreamingAccounts.pictures[$0] }?.copy() as? NSImage
-        face?.size = NSSize(width: 22, height: 22)
-        image = face ?? Self.centred(Settings.shared.bool("Hub.ColourfulIcons") ? SidebarIcon.image("profile") : symbol("person.crop.circle", 14))
+        face?.size = NSSize(width: side, height: side)
+        image = face ?? Self.centred(Settings.shared.bool("Hub.ColourfulIcons") ? SidebarIcon.image("profile", side: side) : symbol("person.crop.circle", points), side)
         imagePosition = isNarrow ? .imageOnly : .imageLeading
         toolTip = name.map { "Profile, \($0)" } ?? "Profile"
         setAccessibilityLabel(toolTip)
     }
 
     /// As wide as a face, so that the words stay where they are.
-    private static func centred(_ icon: NSImage?) -> NSImage? {
+    static func centred(_ icon: NSImage?, _ side: CGFloat) -> NSImage? {
         guard let icon else { return nil }
-        let made = NSImage(size: NSSize(width: 22, height: 22), flipped: false) { room in
+        let made = NSImage(size: NSSize(width: side, height: side), flipped: false) { room in
             icon.draw(in: NSRect(x: (room.width - icon.size.width) / 2, y: (room.height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height))
             return true
         }

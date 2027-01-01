@@ -109,6 +109,8 @@ make_mpv() {
   sed -i '' "s|^if features\['coreaudio'\]\$|&\\
     sources += files('osdep/utils-mac.c')|" meson.build
   grep -q "^    sources += files('osdep/utils-mac.c')" meson.build
+  # Without this, what plays on an AirPlay speaker ends before it was heard.
+  patch -p1 < "$root/scripts/mpv-airplay.patch"
   # Only what the core calls can be seen from outside. So the linker can leave out all that nothing uses, which is a lot.
   LDFLAGS="$LDFLAGS -Wl,-dead_strip -Wl,-exported_symbol,_mpv_*" meson setup made-here --prefix="$made" --libdir=lib --buildtype=release --wrap-mode=nofallback \
     -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=disabled -Dbuild-date=false \
@@ -209,7 +211,7 @@ if [ -z "${RISE_MPV_LOCKED:-}" ]; then
   RISE_MPV_LOCKED=1 exec /usr/bin/lockf -k "$root/build/mpv.lock" "$0"
 fi
 
-stamp="$(shasum -a 256 "$0" | cut -d' ' -f1)"
+stamp="$(cat "$0" "$root/scripts/mpv-airplay.patch" | shasum -a 256 | cut -d' ' -f1)"
 # Xcode's own settings would mislead all these builds, so they see none of them.
 if [ "$(cat "$done_in/stamp" 2>/dev/null)" != "$stamp" ]; then
   if [ -z "${RISE_MPV_CLEAN:-}" ]; then

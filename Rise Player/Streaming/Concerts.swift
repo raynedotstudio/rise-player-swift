@@ -360,7 +360,7 @@ final class ConcertPage: OnlineHeroPage {
         Task {
             hero.show(header: await LivingCovers.artist(concert.artist, id: concert.artistId ?? NSNull(), pixels: 1080)?.url)
         }
-        show([OnlineShelf("More upcoming concerts", .songs, upcoming.map { Self.card($0, artist: concert.artist) })], empty: nil)
+        show([OnlineShelf("More Upcoming Concerts", .songs, upcoming.map { Self.card($0, artist: concert.artist) })], empty: nil)
     }
 
     private static func browse(_ link: String) {

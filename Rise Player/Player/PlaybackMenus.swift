@@ -67,14 +67,6 @@ enum PlaybackMenus {
         return submenu("Equaliser", "slider.vertical.3", items)
     }
 
-    static func devices() -> NSMenuItem {
-        let chosen = Settings.shared.string("Player.AudioDevice")
-        let found = (player.engine?.devices ?? []).filter { $0.name != "auto" }
-        let items = [ActionItem("Follow System", on: chosen.isEmpty || chosen == "auto") { Settings.shared.set("Player.AudioDevice", "") }]
-            + found.map { device in ActionItem(device.description, on: device.name == chosen) { Settings.shared.set("Player.AudioDevice", device.name) } }
-        return submenu("Output Device", "hifispeaker", items).enabled(player.engine != nil)
-    }
-
     static func boost() -> NSMenuItem {
         let now = Settings.shared.int("Player.Volume.BoostPercent")
         return submenu("Volume Boost", "speaker.plus", [0, 25, 50, 75, 100].map { percent in
@@ -108,7 +100,7 @@ enum PlaybackMenus {
     }
 
     static func sound() -> NSMenuItem {
-        submenu("Sound", "speaker.wave.2", [equaliser(), audioTracks(), delay("Audio Delay", .audio), .separator(), devices(), CastMenu.item, .separator(),
+        submenu("Sound", "speaker.wave.2", [equaliser(), audioTracks(), delay("Audio Delay", .audio), .separator(), CastMenu.item, .separator(),
                                            setting("Even Out Volume", "Player.SmartVolume"), crossfade(), boost()])
     }
 

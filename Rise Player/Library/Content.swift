@@ -235,14 +235,14 @@ func addFolderButton() -> NSButton { commandButton("Add Folder…", "folder.badg
 @MainActor
 func noMusic() -> NSView {
     Library.shared.isScanning
-        ? EmptyView("waveform", "Reading your library", "Songs and videos appear here as they are found.")
-        : EmptyView("music.note.list", "No music yet", "Add folders to your library to organise and play your music here.", button: addFolderButton())
+        ? EmptyView("waveform", "Reading Your Library", "Songs and videos appear here as they are found.")
+        : EmptyView("music.note.list", "No Music Yet", "Add folders to your library to organise and play your music here.", button: addFolderButton())
 }
 
 /// Nothing fits the filters, which is not the same as having nothing.
 @MainActor
 func noMatches(_ arrangement: Arrangement) -> NSView {
-    EmptyView("line.3.horizontal.decrease.circle", "No matches", "Nothing in your library fits these filters.", button: commandButton("Clear Filters", "xmark") { arrangement.clearFilter() })
+    EmptyView("line.3.horizontal.decrease.circle", "No Matches", "Nothing in your library fits these filters.", button: commandButton("Clear Filters", "xmark") { arrangement.clearFilter() })
 }
 
 /// The groups of a page, to go to one of them.

@@ -27,6 +27,8 @@ final class ControlsEditor: NSViewController, NSTableViewDataSource, NSTableView
 
     private static let keys = ["Player.TransportPreset", "Player.TransportLayout", "Player.TimeOnSeekBar", "Player.ShuffleRepeatInQueue"]
 
+    override func cancelOperation(_ sender: Any?) { dismiss(nil) }
+
     override func loadView() {
         view = ArrangingView(undos) { [weak self] in self?.dismiss(nil) }
         view.size(660, 640)

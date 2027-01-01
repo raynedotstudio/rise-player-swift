@@ -47,6 +47,26 @@ func symbol(_ name: String, _ size: CGFloat = 14, _ weight: NSFont.Weight = .reg
     return image.withSymbolConfiguration(.init(pointSize: size, weight: weight)) ?? image
 }
 
+/// What a sheet is in, which Escape shuts wherever the keys go. While words are written they have it first.
+class SheetView: NSView {
+    private let close: () -> Void
+
+    init(_ close: @escaping () -> Void) {
+        self.close = close
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override func cancelOperation(_ sender: Any?) { close() }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        guard event.type == .keyDown, event.keyCode == 53, event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty, !(window?.firstResponder is NSText) else { return false }
+        close()
+        return true
+    }
+}
+
 @MainActor
 func label(_ text: String = "", _ size: CGFloat = 13, _ weight: NSFont.Weight = .regular, _ colour: NSColor = .labelColor) -> NSTextField {
     let field = NSTextField(labelWithString: text)
@@ -327,11 +347,13 @@ class IconButton: NSButton {
     var isOn = false { didSet { paint() } }
     private var name = ""
     var tint: NSColor = .controlInk { didSet { paint() } }
+    /// Its colour while it is on, where the accent could not be read.
+    var onTint: NSColor?
 
     /// Always with a colour, as the system draws the symbols of such buttons faintly otherwise.
     private func paint() {
         state = isOn ? .on : .off
-        let plain = symbol(name, points, .medium), colour = isOn ? Theme.accentForWords : tint
+        let plain = symbol(name, points, .medium), colour = isOn ? onTint ?? Theme.accentForWords : tint
         image = plain.withSymbolConfiguration(.init(pointSize: points, weight: .medium).applying(.init(paletteColors: [colour]))) ?? plain
     }
 
@@ -343,6 +365,7 @@ class IconButton: NSButton {
         bezelStyle = .accessoryBarAction
         controlSize = side < 27 ? .small : side < 31 ? .regular : .large
         showsBorderOnlyWhileMouseInside = true
+        if #available(macOS 26.0, *) { borderShape = .circle }
         imagePosition = .imageOnly
         target = self
         self.action = #selector(pressed)
@@ -391,9 +414,9 @@ class IconButton: NSButton {
     override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); dress() }
 }
 
-/// The round accent button that plays and pauses. It springs up under the pointer.
+/// Plays and pauses: a round one in the colour of what plays, which grows under the pointer and springs when it is pressed.
 final class PlayButton: NSButton {
-    private let side: CGFloat
+    private var side: CGFloat
     private static let raised: CGFloat = 1.12
     private(set) var isRaised = false
     override var toolTip: String? { didSet { Tips.watch(self) } }
@@ -415,6 +438,14 @@ final class PlayButton: NSButton {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    func resize(_ side: CGFloat) {
+        guard side != self.side else { return }
+        self.side = side
+        for one in constraints where one.firstItem === self && one.secondItem == nil && [.width, .height].contains(one.firstAttribute) { one.constant = side }
+        paint()
+    }
+
     @objc private func pressed() {
         Motion.bounce(self, to: 0.92)
         Player.shared.togglePause()
@@ -500,6 +531,15 @@ final class PullButton: NSPopUpButton, NSMenuDelegate {
         toolTip = name
     }
 
+    /// Without it there is room for more of them, where they are pictures alone.
+    var hasArrow = true {
+        didSet {
+            guard hasArrow != oldValue else { return }
+            (cell as? NSPopUpButtonCell)?.arrowPosition = hasArrow ? .arrowAtCenter : .noArrow
+            invalidateIntrinsicContentSize()
+        }
+    }
+
     /// A button whose menu has only its own title opens nothing, so the items are there before it is pressed on.
     private var isFilled = false
     private func fill() { if let menu { isFilled = false; menuNeedsUpdate(menu); isFilled = true } }
@@ -524,11 +564,13 @@ final class PullButton: NSPopUpButton, NSMenuDelegate {
 enum ButtonWidths {
     private static var known: [String: CGFloat] = [:]
 
-    static func worded(_ button: NSButton) -> CGFloat {
-        let key = "\(type(of: button))|\(button.title)|\(button.font?.fontName ?? "")|\(button.font?.pointSize ?? 0)|\(button.controlSize.rawValue)|\(button.bezelStyle.rawValue)|\(button.image?.size.width ?? 0)|\(button.isBordered)|\(button.imageHugsTitle)"
+    static func worded(_ button: NSButton) -> CGFloat { width(button, .imageLeading) }
+
+    static func width(_ button: NSButton, _ position: NSControl.ImagePosition) -> CGFloat {
+        let key = "\(position.rawValue)|\((button as? PullButton)?.hasArrow ?? false)|\(type(of: button))|\(button.title)|\(button.font?.fontName ?? "")|\(button.font?.pointSize ?? 0)|\(button.controlSize.rawValue)|\(button.bezelStyle.rawValue)|\(button.image?.size.width ?? 0)|\(button.isBordered)|\(button.imageHugsTitle)"
         if let width = known[key] { return width }
         let was = button.imagePosition
-        button.imagePosition = .imageLeading
+        button.imagePosition = position
         defer { button.imagePosition = was }
         let width = button.intrinsicContentSize.width
         if known.count > 500 { known = [:] }

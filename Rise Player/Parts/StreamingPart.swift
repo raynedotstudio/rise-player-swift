@@ -52,7 +52,6 @@ enum StreamingPart {
         }
         Commands.add("streaming.explore", "Explore", "safari") { RootViewController.current?.go(.custom(ExplorePage.page)) }
         Menus.add(to: .go) { [ToolsPart.item("streaming.explore", "7")] }
-        Menus.add(to: .playback) { Player.shared.online.service == .spotify ? [submenu("Play Spotify On", "hifispeaker", devices())] : [] }
         Menus.addForEntries(.share) { OnlineLinks.items(for: $0).share }
         Menus.addForEntries(.more) { OnlineLinks.items(for: $0).open }
     }

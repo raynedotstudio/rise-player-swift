@@ -138,9 +138,9 @@ final class AlbumPage: HeroPage {
             if album.year > 0 { card.subtitle = String(album.year) }
             return card
         }
-        footer([under.isEmpty ? nil : under, videos.isEmpty ? nil : Shelf("Music videos", videos.map { .online($0, in: videos) }, .wide),
-                guests.isEmpty ? nil : Shelf("Featured artists", guests.map(GridItem.artist), .round),
-                albums.isEmpty ? nil : Shelf("More albums by this artist", albums, beside: beside)].compactMap { $0 })
+        footer([under.isEmpty ? nil : under, videos.isEmpty ? nil : Shelf("Music Videos", videos.map { .online($0, in: videos) }, .wide),
+                guests.isEmpty ? nil : Shelf("Featured Artists", guests.map(GridItem.artist), .round),
+                albums.isEmpty ? nil : Shelf("More Albums by This Artist", albums, beside: beside)].compactMap { $0 })
     }
 
     private var facts = ""
@@ -210,13 +210,13 @@ final class PlaylistPage: HeroPage {
             if let picture = playlist.coverPath { hero.show(art: files.first, picture: picture) } else if covers.count > 1 { hero.show(collage: covers) } else { hero.show(art: files.first) }
             follow(art: files.first)
             tell(songs)
-            footer(artists.isEmpty ? [] : [Shelf("Featured artists", artists.map(GridItem.artist), .round)])
+            footer(artists.isEmpty ? [] : [Shelf("Featured Artists", artists.map(GridItem.artist), .round)])
             show(songs, empty: self.empty)
             if playlist.coverPath == nil, let video = await LivingCovers.first(of: songs, pixels: 480), turn == self.turn { hero.show(video: video) }
         }
     }
 
-    private var empty: NSView { EmptyView("music.note.list", "This playlist is empty", "Add songs from their menu, or drag them onto the playlist in the sidebar.") }
+    private var empty: NSView { EmptyView("music.note.list", "This Playlist Is Empty", "Add songs from their menu, or drag them onto the playlist in the sidebar.") }
 
     private func tell(_ songs: [Entry]) {
         hero.set(title: playlist.name, link: nil, details: [Format.count(songs.count, "track"), Format.length(songs.reduce(0) { $0 + $1.durationMs })].joined(separator: " · "), description: playlist.description)

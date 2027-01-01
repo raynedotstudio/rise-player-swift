@@ -433,7 +433,7 @@ final class CDPage: SongListPage {
         // Shown anew, as the cover comes after the songs.
         hero.show(art: nil)
         hero.show(art: disc.paths.first)
-        show(disc.songs, empty: EmptyView("opticaldisc", "Nothing to play", "This disc contains no audio tracks."))
+        show(disc.songs, empty: EmptyView("opticaldisc", "Nothing to Play", "This disc contains no audio tracks."))
     }
 
     /// What is on a disc is neither in the library nor in the Finder.

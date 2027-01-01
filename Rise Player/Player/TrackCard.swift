@@ -6,9 +6,9 @@ final class TrackCard: NSView {
     private static let side: CGFloat = 88
     private let glass = GlassView()
     let cover = CoverView()
-    private let title = label("", 16, .semibold)
-    private let album = label("", 13, .regular, .secondaryLabelColor)
-    private let artist = label("", 13, .regular, .secondaryLabelColor)
+    private let title = label("", 16, .semibold, .controlInk)
+    private let album = label("", 13, .regular, Theme.ink(0.72))
+    private let artist = label("", 13, .regular, Theme.ink(0.72))
     private let device = label("", 12)
     private let logos = ServiceLogos()
     private var path: String?
@@ -21,7 +21,7 @@ final class TrackCard: NSView {
         wantsLayer = true
         let inside = NSView(), words = stack(.vertical, 3, [title, album, artist, device])
         words.detachesHiddenViews = true
-        glass.cornerRadius = 18
+        glass.cornerRadius = 20
         cover.corners = Self.corners
         inside.add(cover, logos, words)
         glass.show(inside)
@@ -33,8 +33,8 @@ final class TrackCard: NSView {
                  words.leadingAnchor.constraint(equalTo: cover.trailingAnchor, constant: 14), words.centerYAnchor.constraint(equalTo: cover.centerYAnchor), words.trailingAnchor.constraint(equalTo: inside.trailingAnchor, constant: -18),
                  widthAnchor.constraint(lessThanOrEqualToConstant: 420), widthAnchor.constraint(greaterThanOrEqualToConstant: 240))
         for one in [title, album, artist, device] { one.setContentCompressionResistancePriority(.init(400), for: .horizontal) }
-        Player.shared.$castsTo.map { _ in () }.merge(with: Player.shared.$now.map { _ in () }, NotificationCenter.default.publisher(for: .spotifyDevicesChanged).map { _ in () }).receive(on: RunLoop.main).sink { [weak self] in
-            let name = Player.shared.castsTo ?? Player.shared.online.playsOn
+        Player.shared.$castsTo.map { _ in () }.merge(with: Player.shared.$now.map { _ in () }, NotificationCenter.default.publisher(for: .spotifyDevicesChanged).map { _ in () }, NotificationCenter.default.publisher(for: .outputsChanged).map { _ in () }).receive(on: RunLoop.main).sink { [weak self] in
+            let name = Player.shared.elsewhere
             self?.device.stringValue = name.map { "Playing on \($0)" } ?? ""
             self?.device.isHidden = name == nil
             self?.device.textColor = Theme.accentForWords

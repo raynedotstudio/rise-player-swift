@@ -30,7 +30,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
     private let nothing = label("", 13, .regular, .secondaryLabelColor)
     private let count = label("", 11, .regular, .secondaryLabelColor)
     private let foot = FillView()
-    private var stopAfter: IconButton!, pin: IconButton!, more: IconButton!, find: IconButton!, shuffle: IconButton!, repeats: IconButton!
+    private var stopAfter: IconButton!, pin: IconButton!, more: IconButton!, shuffle: IconButton!, repeats: IconButton!
     private var searching: [NSLayoutConstraint] = []
     /// Positions in the queue, as the table shows them.
     private var shown: [Int] = []
@@ -56,7 +56,6 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         shuffle = IconButton("shuffle", "Shuffle", side: 28, points: 12) { Player.shared.toggleShuffle() }
         repeats = IconButton("repeat", "Repeat", side: 28, points: 12) { Player.shared.cycleRepeat() }
         (shuffle.command, repeats.command) = ("shuffle", "repeat")
-        find = IconButton("magnifyingglass", "Search the queue", side: 28, points: 12) { [weak self] in self?.toggleSearch() }
         stopAfter = IconButton("stop.circle", "Stop after this song", side: 28, points: 13) { Player.shared.toggleStopAfter() }
         more = IconButton("ellipsis", "More", side: 28, points: 13) { [weak self] in self?.showMore() }
         pin = IconButton("pin", "Pin to the side", side: 28, points: 12) { Settings.shared.set("Player.SidebarPinned", !Settings.shared.bool("Player.SidebarPinned")) }
@@ -78,7 +77,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         search.isHidden = true
 
         let card = FillView(Theme.ink(0.07), corners: 12)
-        let caption = label("Now playing", 11, .medium, .secondaryLabelColor)
+        let caption = label("Now Playing", 11, .medium, .secondaryLabelColor)
         let names = stack(.vertical, 1, [caption, nowTitle, nowArtist])
         card.add(nowCover, names, stopAfter)
         nowCover.size(48, 48)
@@ -115,7 +114,9 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         nothing.lineBreakMode = .byWordWrapping
         nothing.alignment = .center
 
-        let buttons = stack(.horizontal, 2, isCompact ? [more] : [shuffle, repeats, find, more, pin, hide])
+        let buttons = stack(.horizontal, 2, isCompact ? [more] : [shuffle, repeats, more, pin, hide])
+        // What changes the queue, and what is about the panel.
+        if !isCompact { buttons.setCustomSpacing(10, after: repeats) }
         view.add(heading, count, buttons, card, tabs, search, scroll, nothing, addFiles, foot)
         makeFoot()
         let under = scroll.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 8)
@@ -197,7 +198,6 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         search.isHidden.toggle()
         searching.forEach { $0.isActive = false }
         searching[search.isHidden ? 0 : 1].isActive = true
-        find.isOn = !search.isHidden
         if search.isHidden { search.stringValue = ""; reload() } else { view.window?.makeFirstResponder(search) }
     }
 
@@ -319,10 +319,8 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
     /// Undo and Select All are in the Edit menu, and a tab is moved by dragging it or with its own menu.
     private func showMore() {
         var items = [PlaybackMenus.command("stopAfter"), PlaybackMenus.sorts(), .separator()] + PlaybackMenus.queueEdits()
-        if isCompact {
-            items = [ActionItem("Search the Queue", Icon.search) { [weak self] in self?.toggleSearch() },
-                     PlaybackMenus.command("shuffle"), PlaybackMenus.repeats(), .separator()] + items
-        }
+        items = [ActionItem("Search the Queue", Icon.search, on: !search.isHidden) { [weak self] in self?.toggleSearch() }]
+            + (isCompact ? [PlaybackMenus.command("shuffle"), PlaybackMenus.repeats()] : []) + [.separator()] + items
         NSMenu.brief(items).drop(from: more)
     }
 

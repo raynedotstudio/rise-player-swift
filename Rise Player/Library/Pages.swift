@@ -152,10 +152,10 @@ final class HomePage: GridPage {
             func section(_ title: String, _ items: [GridItem]) -> GridSection {
                 GridSection(title: title, style: .card, items: items, size: size, isHorizontal: layout == .horizontal, showsArt: shown.contains(.art), showsTitle: shown.contains(.title))
             }
-            var sections = [section("Recently played", items)]
+            var sections = [section("Recently Played", items)]
             // Cover Flow is one row, and that is what was played.
-            if layout != .flow || items.isEmpty { sections.append(section("Recently added", (found?.1 ?? []).map { .album($0) })) }
-            show(sections, empty: EmptyView("clock", "Nothing played yet", "Recently played music and videos appear here while Recently played is on in Settings.",
+            if layout != .flow || items.isEmpty { sections.append(section("Recently Added", (found?.1 ?? []).map { .album($0) })) }
+            show(sections, empty: EmptyView("clock", "Nothing Played Yet", "Recently played music and videos appear here while Recently played is on in Settings.",
                                             button: Library.shared.folders.isEmpty ? addFolderButton() : nil))
         }
     }
@@ -228,7 +228,7 @@ final class SectionPage: GridPage {
             }
             let sections = groups.isEmpty ? [part(nil, entries)] : groups.map { group in part(group.title, group.rows.map { entries[$0] }) }
             show(sections, jumps: groups.isEmpty ? nil : found?.1.letters ?? [], empty: arranged.isFiltered ? noMatches(arranged) : section == .videos
-                ? EmptyView("film", "No videos yet", "Add folders to your library to watch your videos here.", button: addFolderButton()) : noMusic())
+                ? EmptyView("film", "No Videos Yet", "Add folders to your library to watch your videos here.", button: addFolderButton()) : noMusic())
             if section == .artists { OnlineInfo.shared.findPictures(entries.map(\.title)) }
         }
     }
@@ -316,7 +316,7 @@ final class PlaylistsPage: GridPage {
             }
             let sections = groups.groups.isEmpty ? [part(nil, Array(rows.indices))] : groups.groups.map { part($0.title, $0.rows) }
             show(sections, jumps: groups.groups.isEmpty ? nil : groups.letters, empty: source != nil ? noMatches(arranged) :
-                 EmptyView("music.note.list", "No playlists yet", "Make one here, or import an M3U, M3U8, PLS or XSPF file.", button: commandButton("New Playlist…", "plus") { Actions.newPlaylist() }))
+                 EmptyView("music.note.list", "No Playlists Yet", "Make one here, or import an M3U, M3U8, PLS or XSPF file.", button: commandButton("New Playlist…", "plus") { Actions.newPlaylist() }))
         }
     }
 

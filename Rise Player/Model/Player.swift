@@ -83,6 +83,8 @@ final class Player {
             // Chosen before there was anything to play.
             if volume > 100 { engine.call("setVolume", ["percent": volume]) }
             if isMuted { engine.call("setMuted", ["on": true]) }
+            leavesVolume = false
+            loudness()
             screen = Screen(engine)
             engine.call("set", ["name": "secondary-sub-visibility", "value": "no"])
         } catch {
@@ -269,6 +271,8 @@ final class Player {
         updateNowPlayingInfo()
         online.shareQueue()
         SmartQueue.extend(self)
+        // Opening a song, and its covers, leaves about as much behind as stays in use.
+        Spare.giveBack(after: 4)
     }
 
     private func failed(_ path: String, _ why: String) {
@@ -404,7 +408,7 @@ final class Player {
         ticks += 1
         // While it is paused there is little to see. What starts it again looks at once.
         if timer != nil { startClock(every: state.playing || isBusy || now.isVideo || showsMacVolume || online.service != nil ? 0.25 : 1) }
-        if showsMacVolume, ticks % 4 == 0 { followMacVolume(true) }
+        if showsMacVolume || AirPlay.shared.isHeard, ticks % 4 == 0 { followMacVolume(online.service == .appleMusic) }
         if now.isVideo, let readings = engine.readings(video: true) {
             let lines = [readings.secondSubtitle, readings.subtitle].filter { !$0.isEmpty }
             if lines != subtitles { subtitles = lines }
@@ -497,11 +501,31 @@ final class Player {
     /// A station has a next song, though the queue has none.
     var hasNext: Bool { queue.canStep.next || online.goesOn }
 
-    func next() { if online.skip() { return }; if queue.step(forward: true) { openCurrent() } }
+    func next() { if online.skip() { return }; if queue.step(forward: true) { AirPlay.shared.drop(); openCurrent() } }
 
     func previous() {
         if Settings.shared.bool("Player.PreviousRestarts"), position > 3000 { return seek(to: 0) }
-        if queue.step(forward: false) { openCurrent() } else { seek(to: 0) }
+        if queue.step(forward: false) { AirPlay.shared.drop(); openCurrent() } else { seek(to: 0) }
+    }
+
+    /// Where it is heard, when that is not where this Mac plays.
+    var elsewhere: String? { castsTo ?? online.playsOn ?? AirPlay.shared.name }
+
+    /// The name mpv has for what it is to play through.
+    static var engineDevice: String {
+        let chosen = Settings.shared.string("Player.AudioDevice")
+        return AirPlay.shared.isOn ? AirPlay.engineName : chosen.isEmpty ? "auto" : chosen
+    }
+
+    /// The listener chose other speakers in the system's list.
+    func airPlayChanged(from place: Int64, switched: Bool) {
+        if switched {
+            engine?.call("setAudioDevice", ["name": Self.engineDevice])
+            followMacVolume(online.service == .appleMusic)
+        }
+        // What was handed over to the speakers before is lost, so it goes on from where it was heard.
+        if now != nil, online.service == nil, duration > 0 { engine?.call("seek", ["positionMs": place]) }
+        tick()
     }
 
     /// The player's own volume, while it shows the Mac's.
@@ -510,22 +534,43 @@ final class Player {
 
     /// MusicKit plays as loud as the Mac does, so that is what the volume is for as long.
     func followMacVolume(_ on: Bool) {
-        if on {
+        // An AirPlay speaker has a volume of its own, for whatever plays there.
+        if on || AirPlay.shared.isHeard {
             if ownVolume == nil { ownVolume = (volume, isMuted) }
+            loudness()
             let (level, muted) = (MacVolume.percent ?? 100, MacVolume.isMuted)
             if level != volume { volume = level }
             if muted != isMuted { isMuted = muted }
         } else if let own = ownVolume {
             ownVolume = nil
             (volume, isMuted) = (own.level, own.isMuted)
+            loudness()
         }
+    }
+
+    /// mpv plays as loud as it can where the speakers see to the volume.
+    private func loudness() {
+        let isTheirs = AirPlay.shared.isHeard
+        guard isTheirs != leavesVolume else { return }
+        leavesVolume = isTheirs
+        engine?.call("setVolume", ["percent": isTheirs ? 100 : ownVolume?.level ?? volume])
+        engine?.call("setMuted", ["on": isTheirs ? false : ownVolume?.isMuted ?? isMuted])
+    }
+    private var leavesVolume = false
+
+    /// How loud a helper is to play, which is not what is shown while the speakers see to that.
+    var helperVolume: (level: Int, isMuted: Bool) { AirPlay.shared.isHeard ? (100, false) : ownVolume ?? (volume, isMuted) }
+    func relayChanged() {
+        followMacVolume(online.service == .appleMusic)
+        online.setUp()
+        tick()
     }
 
     func setVolume(_ percent: Int) {
         if showsMacVolume {
             MacVolume.set(percent)
             if percent > 0, isMuted { MacVolume.mute(false) }
-            return followMacVolume(true)
+            return followMacVolume(online.service == .appleMusic)
         }
         let limit = 100 + Settings.shared.int("Player.Volume.BoostPercent")
         volume = min(max(percent, 0), limit)
@@ -544,7 +589,7 @@ final class Player {
     func toggleMute() {
         if showsMacVolume {
             MacVolume.mute(!isMuted)
-            return followMacVolume(true)
+            return followMacVolume(online.service == .appleMusic)
         }
         isMuted.toggle()
         engine?.call("setMuted", ["on": isMuted])
@@ -637,7 +682,7 @@ final class Player {
     func shutDown() {
         remember()
         Casting.shared.endNow()
-        online.leave()
+        online.close()
         timer?.invalidate()
         screen?.close()
         screen = nil
@@ -738,7 +783,7 @@ final class Player {
         switch key {
         case "Player.Video.Hardware": engine?.call("setHardwareDecoding", ["on": settings.bool(key)])
         case "Player.Video.Fill": Picture.shared.applyFit()
-        case "Player.AudioDevice": engine?.call("setAudioDevice", ["name": settings.string(key).isEmpty ? "auto" : settings.string(key)])
+        case "Player.AudioDevice": engine?.call("setAudioDevice", ["name": Self.engineDevice])
         case "Player.SmartVolume":
             engine?.call("setSmartVolume", ["on": settings.bool(key)])
             online.setUp()

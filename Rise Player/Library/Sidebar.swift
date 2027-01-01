@@ -1,6 +1,23 @@
 import AppKit
 import Combine
 
+/// The system tells each row how large it is to be, also when that is changed in System Settings meanwhile. It sizes words and
+/// symbols by itself, but not pictures.
+private final class SidebarCell: NSTableCellView {
+    var width: NSLayoutConstraint?
+    var sized: (NSTableView.RowSizeStyle) -> Void = { _ in }
+
+    override var rowSizeStyle: NSTableView.RowSizeStyle { didSet { fit() } }
+
+    func fit() {
+        guard let width, [.small, .medium, .large].contains(rowSizeStyle) else { return }
+        let side = SidebarIcon.side(rowSizeStyle)
+        width.constant = side
+        if let image = imageView?.image, !image.isTemplate, image.size.width != side { image.size = NSSize(width: side, height: side); imageView?.needsDisplay = true }
+        sized(rowSizeStyle)
+    }
+}
+
 /// Pages down the side, in the order and the groups the listener gave them.
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
     fileprivate final class Node: NSObject {
@@ -28,6 +45,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private let profile = ProfileButton()
     private var settingsLeading: [NSLayoutConstraint] = []
     private var profileLeading: [NSLayoutConstraint] = []
+    private var footHeights: [NSLayoutConstraint] = []
+    /// Of the rows, which the two at the foot go by too.
+    private var rowSize = NSTableView.RowSizeStyle.medium
     private var nodes: [Node] = []
     private var isSelecting = false
     private var isLoading = false
@@ -71,13 +91,16 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         settings.toolTip = "Settings"
         settings.setAccessibilityLabel("Settings")
         view.add(scroll, profile, settings)
-        profileLeading = [profile.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24), profile.centerXAnchor.constraint(equalTo: view.centerXAnchor)]
-        activate(profile.heightAnchor.constraint(equalToConstant: 28), profile.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -4),
+        profileLeading = [profile.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 25), profile.centerXAnchor.constraint(equalTo: view.centerXAnchor)]
+        footHeights = [profile, settings].map { $0.heightAnchor.constraint(equalToConstant: 28) }
+        rowSize = outline.effectiveRowSizeStyle
+        NSLayoutConstraint.activate(footHeights)
+        activate(profile.bottomAnchor.constraint(equalTo: settings.topAnchor),
                  profile.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -10))
         settingsLeading = [settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 25), settings.centerXAnchor.constraint(equalTo: view.centerXAnchor)]
         activate(scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                  scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor), scroll.bottomAnchor.constraint(equalTo: profile.topAnchor, constant: -8),
-                 settings.heightAnchor.constraint(greaterThanOrEqualToConstant: 24), settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12))
+                 settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10))
         dressSettings()
 
         let centre = NotificationCenter.default
@@ -92,7 +115,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private func dressSettings() {
-        settings.image = Settings.shared.bool("Hub.ColourfulIcons") ? SidebarIcon.image("settings") : symbol("gearshape", 14)
+        let side = SidebarIcon.side(rowSize), points: CGFloat = rowSize == .small ? 11 : rowSize == .large ? 15 : 13
+        settings.image = ProfileButton.centred(Settings.shared.bool("Hub.ColourfulIcons") ? SidebarIcon.image("settings", side: side) : symbol("gearshape", points + 1), side)
+        for button in [settings, profile] { button.font = Typeface.font(points) }
+        for height in footHeights { height.constant = rowSize == .small ? 24 : rowSize == .large ? 32 : 28 }
+        (profile.side, profile.points) = (side, points + 1)
         settings.imagePosition = isNarrow ? .imageOnly : .imageLeading
         settingsLeading[0].isActive = !isNarrow
         settingsLeading[1].isActive = isNarrow
@@ -216,7 +243,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let node = item as! Node
-        let cell = NSTableCellView()
+        let cell = SidebarCell()
         cell.toolTip = isNarrow ? node.title : nil
         let words = label(node.title)
         if node.isHeading {
@@ -227,11 +254,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             return cell
         }
         let picture = NSImageView()
-        picture.image = SidebarIcon.image(node.colourful, symbol: node.symbol)
+        let side = SidebarIcon.side(outline.effectiveRowSizeStyle), width = picture.widthAnchor.constraint(equalToConstant: side)
+        picture.image = SidebarIcon.image(node.colourful, symbol: node.symbol, side: side)
         picture.setAccessibilityLabel(isNarrow ? node.title : nil)
         cell.add(picture)
         cell.imageView = picture
-        activate(picture.centerYAnchor.constraint(equalTo: cell.centerYAnchor), picture.widthAnchor.constraint(equalToConstant: 20))
+        activate(picture.centerYAnchor.constraint(equalTo: cell.centerYAnchor), width)
+        cell.width = width
+        cell.sized = { [weak self] style in
+            guard let self, style != rowSize else { return }
+            rowSize = style
+            dressSettings()
+        }
         guard !isNarrow else {
             picture.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
             return cell

@@ -11,7 +11,7 @@
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Rise Player plays songs from Apple Music with your subscription.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Rise Player listens to the music it plays, so that visualisers and the glow around the cover can move with it. Nothing is recorded.</string>
+	<string>Rise Player listens to the music it plays, so that Spotify can play on AirPlay speakers, and visualisers and the glow around the cover can move with it. Nothing is recorded.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Rise Player looks for televisions and speakers nearby that it can play on.</string>
 	<key>NSAppTransportSecurity</key>

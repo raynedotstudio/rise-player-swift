@@ -4,7 +4,7 @@ import AppKit
 @MainActor
 enum LibrarySettings {
     static var groups: [SettingsGroup] {
-        [SettingsGroup("Music and videos", [.wide("Library locations", words: "folders music videos") {
+        [SettingsGroup("Music and Videos", [.wide("Library locations", words: "folders music videos") {
             let made = EditableList("Library locations", empty: "No folders added", removeName: "Remove folder", extra: [push("Rescan") { _ in Library.shared.scan() }],
                                     add: { _ in Actions.addFolder() }, removed: { $0.forEach(Library.shared.remove) })
             let summary = label("", 11, .regular, .secondaryLabelColor)
@@ -14,7 +14,7 @@ enum LibrarySettings {
                 summary.stringValue = said
                 made.items = Library.shared.folders.map { .init(id: $0, title: ($0 as NSString).abbreviatingWithTildeInPath, symbol: "folder") }
             })
-        }, .page(.onlineInfo, "Artist pictures, animated covers, biographies and album notes"), .page(.storage, "Saved artwork and hidden items")]), SettingsGroup("CDs and files", [
+        }, .page(.onlineInfo, "Artist pictures, animated covers, biographies and album notes"), .page(.storage, "Saved artwork and hidden items")]), SettingsGroup("CDs and Files", [
             .choice("Cd.Rip.Format", "Format for copying CDs", [("AAC", "AAC (default)"), ("MP3", "MP3"), ("WMA", "WMA"), ("FLAC", "FLAC (lossless)"), ("ALAC", "ALAC (lossless)")]),
             .number("Cd.Rip.Bitrate", "Quality of copied CDs", [96, 128, 192, 256, 320]) { $0 == 256 ? "256 kbps (default)" : "\($0) kbps" }
                 .when { !["FLAC", "ALAC"].contains(Settings.shared.string("Cd.Rip.Format")) },
@@ -26,14 +26,14 @@ enum LibrarySettings {
 
     /// The pictures that are kept, and what the library leaves out.
     static var storage: [SettingsGroup] {
-        [SettingsGroup("Saved artwork", [
+        [SettingsGroup("Saved Artwork", [
             .toggle("Library.Cache.AlbumArt", "Keep album covers on this Mac", "Loads them faster"),
             saved("Delete saved album covers", "albums"),
             .toggle("Library.Cache.ArtistArt", "Keep artist pictures on this Mac", "Loads them faster and uses less data"),
             saved("Delete saved artist pictures", "artists"),
             .toggle("Library.Cache.VideoThumbnails", "Keep video thumbnails on this Mac", "Loads them faster"),
             saved("Delete saved video thumbnails", "videos"),
-        ]), SettingsGroup("Hidden items", [.wide("", "Songs, albums and videos you’ve hidden from the library") {
+        ]), SettingsGroup("Hidden Items", [.wide("", "Songs, albums and videos you’ve hidden from the library") {
             let show = push("Show All") { _ in Library.shared.unhide(Settings.shared.strings("Library.HiddenPaths")) }
             let made = EditableList("Hidden items", empty: "Nothing is hidden", height: 90, removeName: "Show in the library again", extra: [show],
                                     removed: { Library.shared.unhide($0) })

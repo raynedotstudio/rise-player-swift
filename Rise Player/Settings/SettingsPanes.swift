@@ -171,7 +171,7 @@ enum SettingsPane: String, CaseIterable {
             .toggle("Look.Tint", "Use colours from artwork"),
             .choice("Look.TintColour", "Strength", [("Soft", "Subtle"), ("Normal", "Normal"), ("Vivid", "Vivid")]).when(hasTint),
             .toggle("Look.HeaderArt", "Blurred artwork at the top of pages"),
-        ]), SettingsGroup("Where it shows", [
+        ]), SettingsGroup("Where It Shows", [
             .toggle("Hub.WindowGlaze.Enabled", "Window", "Matches the page you have open").when(hasTint),
             .slider("Hub.WindowGlaze.Opacity", "Window colour strength", 0...75, step: 5) { "\($0)%" }.when(hasTint).when("Hub.WindowGlaze.Enabled"),
             .toggle("Look.AlbumTint", "Album pages").when(hasTint),
@@ -225,7 +225,7 @@ enum SettingsPane: String, CaseIterable {
             .choice("Look.CoverCorners", "Cover corners", [("Square", "Square"), ("Slight", "Slightly rounded"), ("Round", "Rounded"), ("Rounder", "Very rounded")]),
             .choice("Look.ArtistShape", "Artist pictures", [("Round", "Circle"), ("Square", "Same as covers")]),
             .toggle("Look.ServiceLogos", "Streaming service logos"),
-        ]), SettingsGroup("Song lists", [
+        ]), SettingsGroup("Song Lists", [
             .choice("Look.RowHeight", "Row height", [("Compact", "Compact"), ("Normal", "Normal"), ("Roomy", "Tall")]),
             .toggle("Look.ShadeRows", "Shade every other row"),
             .toggle("Look.RowCovers", "Covers"), .toggle("Look.RowArtist", "Artist"), .toggle("Look.RowAlbum", "Album"),
@@ -246,7 +246,7 @@ enum SettingsPane: String, CaseIterable {
     }
 
     private static var nowPlayingGroups: [SettingsGroup] {
-        [SettingsGroup("Song and cover", [
+        [SettingsGroup("Song and Cover", [
             .choice("Look.PlayingCover", "Cover size", [("Small", "Small"), ("Medium", "Medium"), ("Large", "Large")]),
             .choice("Look.PlayingDetails", "Title and artist", [("Auto", "Automatic"), ("Beside", "Beside the cover"), ("Below", "Below the cover")]),
             .toggle("Look.PlayingArtist", "Show artist"),
@@ -304,10 +304,10 @@ enum SettingsPane: String, CaseIterable {
             .number("Player.Seek.ForwardSeconds", "Skip forward by", skips, seconds),
             .number("Player.Seek.HoldSeconds", "Skip while holding a button", [1, 3, 5, 10], seconds),
             .toggle("Player.PreviousRestarts", "Previous restarts the song", "Press twice for the song before"),
-        ]), SettingsGroup("Mouse and volume", [
+        ]), SettingsGroup("Mouse and Volume", [
             .choice("Player.Wheel", "Scroll wheel", [("Nothing", "Do nothing"), ("Volume", "Change volume"), ("Skip", "Skip back or forward")]),
             .number("Player.VolumeStep", "Volume step", "When you use the keyboard or scroll wheel", [1, 2, 5, 10]) { "\($0)%" },
-        ]), SettingsGroup("Speed and pausing", [
+        ]), SettingsGroup("Speed and Pausing", [
             .toggle("Player.Speed.Keep", "Remember playback speed"),
             .choice("Player.PauseMinimised", "Pause while minimised", [("Never", "Never"), ("Video", "Videos only"), ("Always", "Always")]),
         ])]
@@ -320,7 +320,7 @@ enum SettingsPane: String, CaseIterable {
             .number("Player.Volume.BoostPercent", "Volume boost", "Lets the volume go above 100%", [0, 25, 50, 75, 100]) { $0 == 0 ? "Off" : "Up to \(100 + $0)%" },
             .toggle("Player.Crossfade.Enabled", "Crossfade", "Fade out at the end of a track while the next one fades in"),
             .slider("Player.Crossfade.Seconds", "Length", 1...12, seconds).when("Player.Crossfade.Enabled"),
-        ]), SettingsGroup("Sound effects", [
+        ]), SettingsGroup("Sound Effects", [
             preset,
             .command("equaliser", "Equaliser", "Set each band yourself", "Open Equaliser"),
         ])]
@@ -373,12 +373,12 @@ enum SettingsPane: String, CaseIterable {
             .toggle("Player.Video.Fill", "Crop videos to fill the window"),
             .toggle("Player.Video.Hardware", "Hardware acceleration", "Turn off if videos flicker or look wrong"),
             .choice("Player.DiscStart", "Start discs from", [("Menu", "The menu"), ("Film", "The film")]),
-        ]), SettingsGroup("Languages and subtitles", [
+        ]), SettingsGroup("Languages and Subtitles", [
             .page(.subtitles, "Font, colour, background and position"),
             LanguageList.row("Player.Tracks.PreferredSubtitles", "Subtitle language"),
             LanguageList.row("Player.Tracks.PreferredAudio", "Audio language"),
             .toggle("Player.Subtitles.EmbedExternal", "Save subtitles into the video file", "Adds any subtitle file you load to the video itself"),
-        ]), SettingsGroup("Video controls", [
+        ]), SettingsGroup("Video Controls", [
             .choice("Player.VideoClick", "Click a video", [("PlayPause", "Play or pause"), ("Nothing", "Do nothing")]),
             .choice("Player.VideoDoubleClick", "Double-click a video", [("Skip", "Skip back or forward"), ("FullScreen", "Full screen"), ("Nothing", "Do nothing")]),
             .toggle("Look.ActionSymbols", "Flash play and skip icons over videos"),
@@ -406,7 +406,7 @@ enum SettingsPane: String, CaseIterable {
             .slider("Subtitle.OutlineSize", "Outline thickness", 0...10) { "\($0)" }.when("Subtitle.Outline"),
             .slider("Subtitle.ShadowDepth", "Shadow", 0...10) { $0 == 0 ? "Off" : "\($0)" },
             .slider("Subtitle.BlurRadius", "Shadow blur", 0...30) { "\($0)" }.when { SettingsStore.int("Subtitle.ShadowDepth") > 0 },
-        ]), SettingsGroup("Background and position", [
+        ]), SettingsGroup("Background and Position", [
             .toggle("Subtitle.Background", "Background box"),
             .namedColour("Subtitle.BackgroundColour", "Background colour").when("Subtitle.Background"),
             .slider("Subtitle.BackgroundOpacity", "Background opacity", 0...100, step: 5) { "\($0)%" }.when("Subtitle.Background"),
@@ -420,7 +420,7 @@ enum SettingsPane: String, CaseIterable {
 
     private static var onlineGroups: [SettingsGroup] {
         let streams = "Player.Stream.Enabled"
-        return [SettingsGroup("Online playback", [
+        return [SettingsGroup("Online Playback", [
             .toggle(streams, "Play from the internet", "Apple Music, Spotify, YouTube and other links"),
             .choice("Player.Stream.Quality", "Video quality", "For YouTube and other online videos",
                     [("auto", "Best available"), ("1080", "Up to 1080p"), ("720", "Up to 720p"), ("audio", "Audio only")]).when(streams),
@@ -442,7 +442,7 @@ enum SettingsPane: String, CaseIterable {
     }
 
     private static var serviceGroups: [SettingsGroup] {
-        [SettingsGroup("Music services", [
+        [SettingsGroup("Music Services", [
             .wide("Accounts", words: "apple music spotify sign in out") { (AccountsView(inset: 0), {}) }.shown { Commands.all["streaming.accounts"] != nil },
             .choice("Streaming.FirstService", "Stream with", "Plays songs from this service when it has them, and searches it first",
                     [("Automatic", "Each song’s own service"), ("AppleMusic", "Apple Music"), ("Spotify", "Spotify")]),

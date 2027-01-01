@@ -18,11 +18,14 @@ final class HeroButtons: NSStackView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// As wide as they are with all their words.
-    private var needed: CGFloat {
+    private var needed: CGFloat { width(.imageLeading) }
+
+    private func width(_ position: NSControl.ImagePosition) -> CGFloat {
         let shown = arrangedSubviews.filter { !$0.isHidden }
         return shown.reduce(CGFloat(max(shown.count - 1, 0)) * spacing) { sum, view in
             guard let button = view as? NSButton, button.image != nil else { return sum + view.fittingSize.width }
-            return sum + ButtonWidths.worded(button)
+            let arrow: CGFloat = position == .imageOnly && (button as? PullButton)?.hasArrow == false ? 24 : 0
+            return sum + ButtonWidths.width(button, position) + arrow
         }
     }
 
@@ -32,6 +35,11 @@ final class HeroButtons: NSStackView {
             button.imagePosition = position
             button.toolTip = position == .imageOnly ? button.title.trimmingCharacters(in: .whitespaces) : nil
         }
+        // And their arrows, before any of them would be out of sight.
+        let arrows = position != .imageOnly || width(.imageOnly) <= room
+        for case let menu as PullButton in worded { menu.hasArrow = arrows }
+        let gap: CGFloat = arrows ? 8 : 4
+        if spacing != gap { spacing = gap }
     }
 }
 

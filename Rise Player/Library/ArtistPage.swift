@@ -334,8 +334,8 @@ final class ArtistPage: HeroPage {
         let albums = place(all.albums, &placed, rest: true)
 
         var above: [NSView] = []
-        let latest = shelf("Latest release", all.latestRelease.map { cards([$0]) } ?? [])
-        let top = shelf("Top songs", all.topSongs.map { song in
+        let latest = shelf("Latest Release", all.latestRelease.map { cards([$0]) } ?? [])
+        let top = shelf("Top Songs", all.topSongs.map { song in
             var item = card(song, in: all.topSongs)
             item.subtitle = song.album.isEmpty ? song.subtitle : song.album
             return item
@@ -363,8 +363,8 @@ final class ArtistPage: HeroPage {
         if isList { above.append(Shelf("Discography", [], beside: beside)) } else if let shelf = shelf("Discography", albums, beside: beside) { above.append(shelf) }
         header(nil, shelves: above)
 
-        var below = [shelf("Music videos", cards(all.musicVideos), .wide), shelf("Playlists", cards(all.playlists)), shelf("Singles and EPs", singles), shelf("Live albums", live),
-                     shelf("Compilations", compilations), shelf("Appears on", all.appearsOn.map { card($0, in: all.appearsOn) }), relatedShelf()].compactMap { $0 }
+        var below = [shelf("Music Videos", cards(all.musicVideos), .wide), shelf("Playlists", cards(all.playlists)), shelf("Singles and EPs", singles), shelf("Live Albums", live),
+                     shelf("Compilations", compilations), shelf("Appears On", all.appearsOn.map { card($0, in: all.appearsOn) }), relatedShelf()].compactMap { $0 }
         if below.isEmpty, above.isEmpty { below = [] }
         footer(below)
         shelves = below + above.flatMap { ($0 as? Shelf).map { [$0] } ?? $0.subviews.compactMap { $0 as? Shelf } }
@@ -383,7 +383,7 @@ final class ArtistPage: HeroPage {
     private func nothing() -> NSView {
         guard service != nil else { return noMusic() }
         let words = !Streaming.isOn ? "Streaming is turned off." : Streaming.isOnline ? "Nothing was found for \(name)." : OnlinePlayback.unreachable
-        return EmptyView("wifi.slash", "Couldn’t load this page", words, button: commandButton("Try Again", "arrow.clockwise", primary: true) { [weak self] in
+        return EmptyView("wifi.slash", "Couldn’t Load This Page", words, button: commandButton("Try Again", "arrow.clockwise", primary: true) { [weak self] in
             self?.isAsked = false
             self?.reload()
         })
@@ -397,13 +397,13 @@ final class ArtistPage: HeroPage {
             return GridItem(title: person.name, subtitle: "", art: nil, picture: OnlineInfo.shared.keptPicture(of: person.name), symbol: "music.microphone",
                             open: { RootViewController.current?.go(.custom(OnlineArtistPage.page(artist))) })
         }
-        guard !known.isEmpty, !others.isEmpty else { return shelf("Related artists", items, .round) }
+        guard !known.isEmpty, !others.isEmpty else { return shelf("Related Artists", items, .round) }
         let whose = `switch`(["In Library", "Not in Library"], isOwn ? 0 : 1) { [weak self] chosen in
             self?.isInLibrary = chosen == 0
             self?.shelves = []
             self?.display()
         }
-        return shelf("Related artists", items, .round, beside: [whose])
+        return shelf("Related Artists", items, .round, beside: [whose])
     }
 
     private struct Group: Decodable {

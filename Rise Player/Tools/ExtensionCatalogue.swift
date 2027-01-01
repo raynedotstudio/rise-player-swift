@@ -16,7 +16,7 @@ final class ExtensionCatalogue: NSViewController {
     override func cancelOperation(_ sender: Any?) { dismiss(nil) }
 
     override func loadView() {
-        view = NSView()
+        view = SheetView { [weak self] in self?.dismiss(nil) }
         let heading = label("Extensions", 15, .semibold)
         let words = label("Extensions add to what Rise Player can do. Only install those you trust.", 12, .regular, .secondaryLabelColor)
         let list = FlippedView(), scroll = NSScrollView(), box = FillView(.quaternarySystemFill, corners: 10)

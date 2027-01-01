@@ -193,7 +193,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         }
         // Over a picture everything is as in the dark.
         let look = cinema ? NSAppearance(named: .darkAqua) : nil
-        for part in [controls, corner, side.view, titleBar].compactMap({ $0 }) where part.appearance != look {
+        for part in [controls, corner, card, side.view, titleBar].compactMap({ $0 }) where part.appearance != look {
             if animated, part !== titleBar { Motion.crossfade(part, seconds: 0.3) }
             part.appearance = look
         }
@@ -330,7 +330,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     }
 
     private var canHide: Bool {
-        (isCinema || isFullScreen) && (panel == nil || side.isColumn) && (player.isPlaying || !settings.bool("Player.Controls.ShowWhenPaused")) && !player.offersSkip && view.window?.attachedSheet == nil
+        (isCinema || isFullScreen) && (panel == nil || side.isColumn) && (player.isPlaying || !settings.bool("Player.Controls.ShowWhenPaused")) && !player.offersSkip && view.window?.attachedSheet == nil && !AirPlay.shared.isOpen
     }
 
     private func rest() {
@@ -351,13 +351,14 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     private func showCursor() { if isCursorHidden { NSCursor.unhide(); isCursorHidden = false } }
 
     private func setControls(shown: Bool) {
-        subtitles.lift(shown && isVideo ? 120 : 0)
-        guard controlsShown != shown else { return }
+        guard controlsShown != shown else { return subtitles.lift(shown && isVideo ? 120 : 0) }
         controlsShown = shown
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Motion.isOn ? 0.25 : 0
             titleBar?.animator().alphaValue = shown ? 1 : 0
             for part in [controls, corner, heading, topShade, bottomShade] as [NSView] { part.animator().alphaValue = shown ? 1 : 0 }
+            // Never over each other: the words move out of the way first, and come back once there is room.
+            subtitles.lift(shown && isVideo ? 120 : 0, animated: Motion.isOn, after: shown ? 0 : 0.2)
         }
         placeCard(animated: true)
     }

@@ -39,15 +39,26 @@ final class SubtitleView: NSView {
         restyle()
     }
 
-    func lift(_ by: CGFloat) {
-        lifted = by
-        place()
+    private var turn = 0
+    func lift(_ by: CGFloat, animated: Bool = false, after: TimeInterval = 0) {
+        turn += 1
+        let turn = turn
+        guard animated, window != nil, lifted != by else {
+            lifted = by
+            return place()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
+            guard let self, self.turn == turn else { return }
+            lifted = by
+            Motion.run(0.2, { self.place(animated: true) })
+        }
     }
 
-    private func place() {
+    private func place(animated: Bool = false) {
         // Sizes are for a picture of 1080 lines.
         let margin = CGFloat(Settings.shared.int("Subtitle.BottomMargin")) * height / 1080 + 12
-        bottom?.constant = -max(margin, lifted)
+        let wanted = -max(margin, lifted)
+        if animated { bottom?.animator().constant = wanted } else { bottom?.constant = wanted }
     }
 
     func restyle() {

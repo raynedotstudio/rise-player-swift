@@ -5,14 +5,14 @@ import Combine
 /// is no room for in the menu at the end. The bar over the library has them smaller than the page of what plays.
 final class TransportRow: NSView {
     struct Size {
-        let side: CGFloat, points: CGFloat, play: CGFloat, playPoints: CGFloat, spacing: CGFloat, gap: CGFloat
+        let side: CGFloat, points: CGFloat, play: CGFloat, spacing: CGFloat, gap: CGFloat
         /// Whether the volume has a slider beside it where there is room.
         let hasSlider: Bool
         /// What the page has a button for already.
         var without: Set<TransportControl> = []
 
-        static let full = Size(side: 34, points: 16, play: 48, playPoints: 19, spacing: 4, gap: 16, hasSlider: true, without: [.compactOverlay])
-        static let mini = Size(side: 30, points: 14, play: 36, playPoints: 15, spacing: 2, gap: 12, hasSlider: false)
+        static let full = Size(side: 34, points: 16, play: 48, spacing: 4, gap: 16, hasSlider: true, without: [.compactOverlay])
+        static let mini = Size(side: 30, points: 14, play: 36, spacing: 2, gap: 12, hasSlider: false)
     }
 
     private let metrics: Size
@@ -53,7 +53,8 @@ final class TransportRow: NSView {
             NotificationCenter.default.publisher(for: .settingChanged).filter { Self.keys.contains($0.object as? String ?? "") }.map { _ in () }.eraseToAnyPublisher(),
         ]
         Publishers.MergeMany(changes).receive(on: RunLoop.main).sink { [weak self] in self?.rebuild() }.store(in: &follow)
-        player.$queueVersion.map { _ in () }.merge(with: player.$isMuted.map { _ in () }, player.$volume.map { _ in () }, player.$castsTo.map { _ in () }).receive(on: RunLoop.main).sink { [weak self] in self?.refresh() }.store(in: &follow)
+        player.$queueVersion.map { _ in () }.merge(with: player.$isMuted.map { _ in () }, player.$volume.map { _ in () }, player.$castsTo.map { _ in () },
+                                                         NotificationCenter.default.publisher(for: .spotifyDevicesChanged).map { _ in () }, NotificationCenter.default.publisher(for: .outputsChanged).map { _ in () }).receive(on: RunLoop.main).sink { [weak self] in self?.refresh() }.store(in: &follow)
         NotificationCenter.default.publisher(for: .settingChanged).receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }.store(in: &follow)
         rebuild()
     }
@@ -90,7 +91,7 @@ final class TransportRow: NSView {
         case .lyrics: panel == .lyrics
         case .settings: panel == .settings
         case .fullScreen: isFullScreen
-        case .volume: player.castsTo != nil
+        case .device: player.elsewhere != nil
         default: false
         }
     }
@@ -182,6 +183,7 @@ final class TransportRow: NSView {
         case .speed: return menu("gauge.with.needle", "Playback speed and pitch") { PlaybackMenus.speed().submenu.map(Self.taken) ?? [] }
         case .open: return menu("folder", "Open") { Self.openings() }
         case .customise: return menu("slider.horizontal.3", "Customise Now Playing") { PlaybackMenus.customise().submenu.map(Self.taken) ?? [] }
+        case .device: return DeviceButton(side: metrics.side, points: metrics.points)
         case .volume: return VolumeButton(side: metrics.side, points: metrics.points)
         case .share: return icon("square.and.arrow.up", "Share") { [weak self] in Actions.share(from: self?.buttons[.share]) }
         case .lyrics:
@@ -218,8 +220,10 @@ final class TransportRow: NSView {
             guard let button = view as? IconButton else { continue }
             switch control {
             case .volume:
-                button.set(player.castsTo == nil ? VolumeSlider.symbol(player.volume, player.isMuted) : "tv", player.castsTo.map { "Audio, playing on \($0)" } ?? "Audio and devices")
+                button.set(VolumeSlider.symbol(player.volume, player.isMuted), "Volume and sound")
                 button.setAccessibilityValue(player.isMuted ? "Muted" : "\(player.volume)%")
+            case .device:
+                (button as? DeviceButton)?.refresh()
             case .queue: (button.isOn, button.hint) = (panel == .queue, panel == .queue ? "Hide queue" : "Show queue")
             case .lyrics: (button.isOn, button.hint) = (panel == .lyrics, panel == .lyrics ? "Hide lyrics" : "Show lyrics")
             case .settings: (button.isOn, button.hint) = (panel == .settings, panel == .settings ? "Hide settings" : "Show settings")
@@ -260,6 +264,7 @@ class WordButton: NSButton {
         super.init(frame: .zero)
         bezelStyle = .accessoryBarAction
         showsBorderOnlyWhileMouseInside = true
+        if #available(macOS 26.0, *) { borderShape = .capsule }
         target = self
         self.action = #selector(pressed)
         toolTip = help

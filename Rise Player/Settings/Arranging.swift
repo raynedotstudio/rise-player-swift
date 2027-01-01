@@ -128,18 +128,15 @@ final class UndoBar: NSView {
 }
 
 /// The page of such a sheet: Escape closes it, and Command-Z takes back what was done on it.
-final class ArrangingView: NSView {
+final class ArrangingView: SheetView {
     private let undos: UndoManager
-    private let close: () -> Void
 
     init(_ undos: UndoManager, close: @escaping () -> Void) {
         self.undos = undos
-        self.close = close
-        super.init(frame: .zero)
+        super.init(close)
     }
 
     required init?(coder: NSCoder) { fatalError() }
-    override func cancelOperation(_ sender: Any?) { close() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Letters that are being typed have an undo of their own.

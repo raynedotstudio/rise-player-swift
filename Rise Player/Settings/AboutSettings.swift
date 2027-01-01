@@ -4,9 +4,9 @@ import AppKit
 @MainActor
 enum AboutSettings {
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-    private static let windows = "https://github.com/raynedotstudio/rise-player-windows"
-    static let feedback = windows + "/issues/new/choose"
-    static let privacy = windows + "/blob/main/docs/PRIVACY.md"
+    private static let repository = "https://github.com/raynedotstudio/rise-player-swift"
+    static let feedback = repository + "/issues/new/choose"
+    static let privacy = repository + "/blob/main/docs/PRIVACY.md"
 
     static var details: String {
         #if arch(arm64)
@@ -42,12 +42,12 @@ enum AboutSettings {
         }]), SettingsGroup("Links", [
             link("What’s new", "The changes in each version", Updates.releases),
             link("Send feedback", "Report a problem or suggest something", feedback),
-            link("Source code", "Browse the code on GitHub", "https://github.com/raynedotstudio/rise-player-swift"),
-            link("Contribute", "Help to make Rise Player better", windows + "/blob/main/docs/CONTRIBUTING.md"),
+            link("Source code", "Browse the code on GitHub", repository),
+            link("Contribute", "Help to make Rise Player better", repository + "/blob/main/docs/CONTRIBUTING.md"),
             link("rayne.studio", "More from the makers of Rise Player", "https://github.com/raynedotstudio"),
             link("Privacy policy", "What Rise Player stores, and what it sends", privacy),
-            link("Licence", "GNU General Public Licence, version 3", windows + "/blob/main/docs/LICENSE"),
-        ]), SettingsGroup("Open source projects", projects.map(link) + [
+            link("Licence", "GNU General Public Licence, version 3", repository + "/blob/main/docs/LICENSE"),
+        ]), SettingsGroup("Open Source Projects", projects.map(link) + [
             .button("Licences", "Of everything that is inside the app", "Show…") { _ in Licences.show() }.shown { !Licences.all.isEmpty },
         ])]
     }

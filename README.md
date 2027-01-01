@@ -46,7 +46,8 @@ There isn't a download for the Mac just yet, but you can [build it yourself](/do
 ## Help and documentation
 
 - [Building instructions](/docs/BUILD.md)
-- [Privacy policy](https://github.com/raynedotstudio/rise-player-windows/raw/main/docs/PRIVACY.md)
+- [Contributing](/docs/CONTRIBUTING.md)
+- [Privacy policy](/docs/PRIVACY.md)
 
 ## Contributing
 
@@ -72,7 +73,7 @@ Our icon was designed by [itsDevBlaze](https://github.com/itsDevBlaze).
 
 This is free software with no warranty of any kind. Sorry :(
 
-We use the [GPL License V3](https://github.com/raynedotstudio/rise-player-windows/raw/main/docs/LICENSE). libmpv and the libraries it needs have their own licenses, which are included in the app.
+We use the [GPL License V3](/docs/LICENSE). libmpv and the libraries it needs have their own licenses, which are included in the app.
 
 ## Notes
 

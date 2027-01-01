@@ -286,7 +286,7 @@ final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
             let rows = songs.flatMap { list($0, own)?.items.prefix($0.take) }.map(Array.init) ?? []
             // It is not said twice when it is all there is.
             let beside = rows.count == 1 && rows[0].title == best.title && topKind == "Song" ? [] : rows
-            sections.append(GridSection(title: "Top result", style: .top, items: ([best] + beside).map(remembering),
+            sections.append(GridSection(title: "Top Result", style: .top, items: ([best] + beside).map(remembering),
                                         action: songs?.hasMore == true ? ("Show All Songs", { [weak self] in self?.pick("songs") }) : nil))
         }
         let firstSongs = parts.firstIndex { $0.category == "songs" }
@@ -298,7 +298,7 @@ final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
                                         logo: found.service.flatMap { name in Service.allCases.first { $0.name == name } }.flatMap { ServiceLogo.image($0.rawValue, 18) },
                                         action: part.hasMore ? ("Show All", { [weak self] in self?.pick(part.category) }) : nil))
         }
-        show(sections, empty: EmptyView("magnifyingglass", "No results", "Try a different search, or change the filter."))
+        show(sections, empty: EmptyView("magnifyingglass", "No Results", "Try a different search, or change the filter."))
     }
 
     private func list(_ part: Part, _ own: [(kind: String, items: [GridItem])]) -> (items: [GridItem], service: String?)? {
@@ -323,7 +323,7 @@ final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
                 let limit = !isOverview ? entries.count : kind == "songs" ? 8 : 12
                 return GridSection(title: Self.title(kind), style: Self.style(kind), items: items(kind, Array(entries.prefix(limit))), isStrip: isOverview && kind != "songs",
                                    action: entries.count > limit ? ("Show All", { pickAll(kind) }) : nil)
-            }, empty: wanted.isEmpty ? EmptyView("magnifyingglass", "No results", "Try a different search, or change the filter.") : noneFound())
+            }, empty: wanted.isEmpty ? EmptyView("magnifyingglass", "No Results", "Try a different search, or change the filter.") : noneFound())
         }
     }
 
@@ -354,17 +354,17 @@ final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
                 item.colours = [NSColor(rgb: from), NSColor(rgb: to)]
                 return item
             }
-            var searchSection = GridSection(title: "Recent searches", style: .row, items: pills, action: ("Clear", { Self.forget(nil) }))
+            var searchSection = GridSection(title: "Recent Searches", style: .row, items: pills, action: ("Clear", { Self.forget(nil) }))
             searchSection.isCompact = true
             let sections = [
                 searchSection,
-                GridSection(title: "Recently played", style: .card, items: (found?.1 ?? []).map(GridItem.song), size: .small, isStrip: true),
-                GridSection(title: "Browse by genre", style: .tile, items: genres),
-                GridSection(title: "Artists for today", style: .round, items: (start?.artists ?? []).map(GridItem.artist), size: .small, isStrip: true),
-                GridSection(title: "Recently added", style: .card, items: (start?.added ?? []).map { .album($0) }, size: .small, isStrip: true),
-                GridSection(title: "Rediscover your albums", style: .card, items: (start?.albums ?? []).map { .album($0) }, size: .small, isStrip: true),
+                GridSection(title: "Recently Played", style: .card, items: (found?.1 ?? []).map(GridItem.song), size: .small, isStrip: true),
+                GridSection(title: "Browse by Genre", style: .tile, items: genres),
+                GridSection(title: "Artists for Today", style: .round, items: (start?.artists ?? []).map(GridItem.artist), size: .small, isStrip: true),
+                GridSection(title: "Recently Added", style: .card, items: (start?.added ?? []).map { .album($0) }, size: .small, isStrip: true),
+                GridSection(title: "Rediscover Your Albums", style: .card, items: (start?.albums ?? []).map { .album($0) }, size: .small, isStrip: true),
             ]
-            let empty = { EmptyView("magnifyingglass", "Start searching", "Search for songs, albums, artists, videos and playlists in your library.") }
+            let empty = { EmptyView("magnifyingglass", "Start Searching", "Search for songs, albums, artists, videos and playlists in your library.") }
             show(sections, empty: empty())
             guard let more = await OnlineSearch.start?(), !more.isEmpty, turn == self.turn else { return }
             show(sections + more, empty: empty())

@@ -60,7 +60,7 @@ final class Engine: @unchecked Sendable {
         DispatchQueue.global(qos: .utility).async { dlopen(library, RTLD_NOW) }
     }
 
-    init() throws {
+    @MainActor init() throws {
         guard let library = Self.libraryPath else {
             throw CoreError(status: 2, message: "A part of Rise Player is missing. Install the app again.")
         }
@@ -85,12 +85,12 @@ final class Engine: @unchecked Sendable {
     }
 
     /// mpv's options that follow from the settings.
-    static var options: JSON {
+    @MainActor static var options: JSON {
         let settings = Settings.shared
         let screen = NSScreen.main?.frame.size ?? .zero, scale = NSScreen.main?.backingScaleFactor ?? 1
         var choices: JSON = ["quality": settings.string("Player.Stream.Quality"), "cacheFolder": Folders.cache,
                              "screenWidth": Int(screen.width * scale), "screenHeight": Int(screen.height * scale),
-                             "audioDevice": settings.string("Player.AudioDevice"), // Some radio servers turn away a browser that says no more of itself.
+                             "audioDevice": AirPlay.shared.isOn ? AirPlay.engineName : settings.string("Player.AudioDevice"), // Some radio servers turn away a browser that says no more of itself.
                              "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) RisePlayer/1.0"]
         if settings.bool("Player.Stream.BrowserCookies") { choices["cookiesFrom"] = browser }
         return (try? Core.call("playback.options", ["choices": choices])).flatMap(Core.object) as? JSON ?? [:]

@@ -21,6 +21,8 @@ final class CustomiseSidebar: NSViewController, NSTableViewDataSource, NSTableVi
     override var undoManager: UndoManager? { undos }
     private var observer: Any?
 
+    override func cancelOperation(_ sender: Any?) { dismiss(nil) }
+
     override func loadView() {
         view = ArrangingView(undos) { [weak self] in self?.close() }
         view.size(760, 620)

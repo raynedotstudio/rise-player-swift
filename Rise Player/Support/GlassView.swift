@@ -6,6 +6,10 @@ final class GlassView: NSView {
     private var colour: FillView?
     var cornerRadius: CGFloat = 0 { didSet { shape() } }
     var tint: NSColor? { didSet { paint() } }
+    /// Lets more of what is under it through. Only for controls over a picture, which needs to be darkened a little there.
+    var isClear = false {
+        didSet { if #available(macOS 26.0, *), let glass = panel as? NSGlassEffectView { glass.style = isClear ? .clear : .regular } }
+    }
 
     init() {
         if #available(macOS 26.0, *), !GlassView.isPlain {
@@ -23,7 +27,9 @@ final class GlassView: NSView {
         }
         super.init(frame: .zero)
         add(panel)
-        panel.fill(self)
+        // It has no size yet when it is made, and what is in it can have a fixed one.
+        activate(panel.topAnchor.constraint(equalTo: topAnchor), panel.leadingAnchor.constraint(equalTo: leadingAnchor),
+                 panel.trailingAnchor.constraint(equalTo: trailingAnchor).with(.init(999)), panel.bottomAnchor.constraint(equalTo: bottomAnchor).with(.init(999)))
         if !isGlass {
             let fill = FillView(.clear)
             panel.add(fill)

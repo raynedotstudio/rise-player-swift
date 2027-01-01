@@ -7,7 +7,7 @@ enum TransportControl: String, CaseIterable {
     case play = "Play", skipBack = "SkipBack", previous = "Previous", next = "Next", skipForward = "SkipForward", chapters = "Chapters", time = "Time"
     case volume = "Volume", quality = "Quality", tracks = "Tracks", lyrics = "Lyrics", queue = "Queue", fit = "Fit", compactOverlay = "CompactOverlay"
     case fullScreen = "FullScreen", customise = "Customise", speed = "Speed", share = "Share", open = "Open", openFileLocation = "OpenFileLocation"
-    case settings = "Settings", shuffle = "Shuffle", repeats = "Repeat"
+    case settings = "Settings", device = "Device", shuffle = "Shuffle", repeats = "Repeat"
 
     /// The command behind it, for those that only do one thing.
     var command: String {
@@ -15,6 +15,7 @@ enum TransportControl: String, CaseIterable {
         case .play: "playPause"
         case .fit: "zoom"
         case .volume: "mute"
+        case .device: "cast"
         default: rawValue.prefix(1).lowercased() + rawValue.dropFirst()
         }
     }
@@ -24,7 +25,7 @@ enum TransportControl: String, CaseIterable {
         switch self {
         case .chapters: return !player.chapters.isEmpty
         case .time: return !Settings.shared.bool("Player.TimeOnSeekBar")
-        case .queue: return player.now != nil
+        case .queue, .device: return player.now != nil
         case .shuffle, .repeats: return !Settings.shared.bool("Player.ShuffleRepeatInQueue")
         case .quality: return PlaybackMenus.quality() != nil
         case .tracks: return isVideo || (player.opened?.features.audio ?? 0) > 1
@@ -39,7 +40,7 @@ enum TransportControl: String, CaseIterable {
     var isOffered: Bool { self != .lyrics || Extensions.shared.has(.lyrics) }
 
     /// Those that leave first when there is no room. Play, previous and next always stay.
-    static let spare: [TransportControl] = [.queue, .lyrics, .tracks, .quality, .chapters, .fit, .compactOverlay, .skipBack, .skipForward, .volume, .time, .fullScreen, .settings, .customise,
+    static let spare: [TransportControl] = [.queue, .lyrics, .tracks, .quality, .chapters, .fit, .compactOverlay, .skipBack, .skipForward, .device, .volume, .time, .fullScreen, .settings, .customise,
                                             .openFileLocation, .open, .share, .speed, .repeats, .shuffle]
 }
 
@@ -49,7 +50,9 @@ struct BarLayout {
 
     @MainActor static var chosen: BarLayout {
         let layout = TransportLayout.current.sections
-        return BarLayout(left: layout[.left] ?? [], center: layout[.center] ?? [], right: layout[.right] ?? [], overflow: layout[.overflow] ?? [])
+        // The devices stand beside the volume, wherever that was put. Only here, so the layout is still the same in every edition.
+        func with(_ section: TransportLayout.Section) -> [String] { (layout[section] ?? []).flatMap { $0 == "Volume" ? ["Device", $0] : [$0] } }
+        return BarLayout(left: with(.left), center: with(.center), right: with(.right), overflow: with(.overflow))
     }
 
     @MainActor func controls(_ names: [String]) -> [TransportControl] { names.compactMap(TransportControl.init).filter(\.applies) }
@@ -113,7 +116,7 @@ class HoldButton: IconButton {
 /// The volume: a click opens all there is to the sound, and the wheel changes it. Held, or with the middle button, it is muted.
 final class VolumeButton: HoldButton {
     init(side: CGFloat, points: CGFloat) {
-        super.init("speaker.wave.2.fill", "Audio and devices", side: side, points: points, click: {}, hold: { Player.shared.toggleMute() })
+        super.init("speaker.wave.2.fill", "Volume and sound", side: side, points: points, click: {}, hold: { Player.shared.toggleMute() })
         holdsOnce = true
         middle = { Player.shared.toggleMute() }
         click = { [weak self] in if let self { AudioPanel.show(from: self) } }

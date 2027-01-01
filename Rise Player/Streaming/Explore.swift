@@ -199,8 +199,8 @@ final class ExplorePage: ShelvesPage {
     }
 
     private func signedOut() -> NSView {
-        guard Streaming.isOn else { return EmptyView("wifi.slash", "Streaming is turned off", "Turn it on in Settings to see new releases, radio and picks made for you.") }
-        return EmptyView(ServiceLogo.image(Service.allCases, 52) ?? symbol("safari", 52, .light), "Sign in to explore", "Connect Apple Music or Spotify to see new releases, radio and picks made for you.",
+        guard Streaming.isOn else { return EmptyView("wifi.slash", "Streaming Is Turned Off", "Turn it on in Settings to see new releases, radio and picks made for you.") }
+        return EmptyView(ServiceLogo.image(Service.allCases, 52) ?? symbol("safari", 52, .light), "Sign In to Explore", "Connect Apple Music or Spotify to see new releases, radio and picks made for you.",
                          button: commandButton("Sign In…", "person.crop.circle", primary: true) { StreamingAccounts.show() })
     }
 
@@ -252,7 +252,7 @@ final class ExplorePage: ShelvesPage {
     }
 
     private func failed() -> NSView {
-        EmptyView("wifi.slash", "Couldn’t load this page", OnlinePlayback.unreachable,
+        EmptyView("wifi.slash", "Couldn’t Load This Page", OnlinePlayback.unreachable,
                   button: commandButton("Try Again", "arrow.clockwise", primary: true) { [weak self] in self?.load(again: true) })
     }
 
@@ -263,7 +263,7 @@ final class ExplorePage: ShelvesPage {
         pageHeader?.extra = words == nil ? nil : notice
         hide(signIn, !["signIn", "sessionExpired"].contains(feed.notice ?? ""))
         pageHeader?.refresh()
-        show(feed.sections.map { OnlineShelf($0) }, empty: EmptyView("safari", "Nothing here", words ?? "There is nothing to show here right now."))
+        show(feed.sections.map { OnlineShelf($0) }, empty: EmptyView("safari", "Nothing Here", words ?? "There is nothing to show here right now."))
     }
 
     /// The other tabs, one at a time, so that they are there when they are opened.

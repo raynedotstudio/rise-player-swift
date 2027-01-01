@@ -2,6 +2,7 @@ import AudioToolbox
 import CoreAudio
 
 /// The volume of the Mac's sound output, which is the only one MusicKit's songs have.
+@MainActor
 enum MacVolume {
     private static var output: AudioObjectID? {
         var id = AudioObjectID(0)
@@ -27,18 +28,23 @@ enum MacVolume {
 
     /// From 0 to 100. Nil for an output that has none, as many displays.
     static var percent: Int? {
+        if AirPlay.shared.isHeard { return AirPlay.shared.percent }
         var level = Float32(0)
         guard let id = output, read(id, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput, &level) else { return nil }
         return Int((level * 100).rounded())
     }
 
-    static func set(_ percent: Int) { write(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, Float32(min(max(percent, 0), 100)) / 100) }
+    static func set(_ percent: Int) {
+        if AirPlay.shared.isHeard { return AirPlay.shared.set(percent) }
+        write(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, Float32(min(max(percent, 0), 100)) / 100)
+    }
 
     static var isMuted: Bool {
+        if AirPlay.shared.isHeard { return AirPlay.shared.isMuted }
         var on = UInt32(0)
         guard let id = output else { return false }
         return read(id, kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput, &on) && on != 0
     }
 
-    static func mute(_ on: Bool) { write(kAudioDevicePropertyMute, UInt32(on ? 1 : 0)) }
+    static func mute(_ on: Bool) { if AirPlay.shared.isHeard { AirPlay.shared.mute(on) } else { write(kAudioDevicePropertyMute, UInt32(on ? 1 : 0)) } }
 }

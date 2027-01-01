@@ -78,7 +78,7 @@ enum PlayerPart {
         // For the settings' own reset: the equaliser is kept in a file of its own.
         add("sound.reset", "Reset Equaliser", "slider.vertical.3", { true }, nil) { Sound.shared.setOn(false) }
         add("equaliser", "Equaliser", "slider.vertical.3", { true }, { EqualiserWindow.isShown }) { EqualiserWindow.toggle() }
-        add("cast", "Play On…", "tv.badge.wifi", { player.castsTo != nil || Casting.can(player.now?.path) }, { player.castsTo != nil }) { CastMenu().popUp() }
+        add("cast", "Play On…", "tv.badge.wifi", { player.now != nil }, { player.castsTo != nil }) { CastMenu().popUp() }
     }
 
     private static func video() {

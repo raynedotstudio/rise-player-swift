@@ -220,7 +220,7 @@ final class OnlineListPage: HeroPage {
     private func nothing(_ problem: String?, _ link: String) -> NSView {
         // Trying again would not help.
         if problem != nil, Streaming.isOnline, item.provider == .appleMusic, !StreamingAccounts.signedIn.contains(.appleMusic) {
-            return EmptyView("person.crop.circle", "Sign in to see this", problem ?? "", button: commandButton("Sign In…", "person.crop.circle", primary: true) { StreamingAccounts.show() })
+            return EmptyView("person.crop.circle", "Sign In to See This", problem ?? "", button: commandButton("Sign In…", "person.crop.circle", primary: true) { StreamingAccounts.show() })
         }
         return unreachablePage(problem) { [weak self] in self?.again() }
     }
@@ -289,9 +289,9 @@ final class OnlineListPage: HeroPage {
             if album.year > 0 { card.subtitle = String(album.year) }
             return card
         }
-        footer([credits, films.isEmpty ? nil : Shelf("Music videos", films.map { .online($0, in: films) }, .wide),
-                featured.isEmpty ? nil : Shelf("Featured artists", featured, .round),
-                albums.isEmpty ? nil : Shelf("More albums by this artist", albums, beside: beside)].compactMap { $0 })
+        footer([credits, films.isEmpty ? nil : Shelf("Music Videos", films.map { .online($0, in: films) }, .wide),
+                featured.isEmpty ? nil : Shelf("Featured Artists", featured, .round),
+                albums.isEmpty ? nil : Shelf("More Albums by This Artist", albums, beside: beside)].compactMap { $0 })
         show(songs, empty: nil)
     }
 }
@@ -299,7 +299,7 @@ final class OnlineListPage: HeroPage {
 /// What is told when nothing came.
 @MainActor
 func unreachablePage(_ words: String?, again: @escaping () -> Void) -> NSView {
-    EmptyView("wifi.slash", "Couldn’t load this page", Streaming.isOnline ? words ?? OnlinePlayback.unreachable : OnlinePlayback.unreachable,
+    EmptyView("wifi.slash", "Couldn’t Load This Page", Streaming.isOnline ? words ?? OnlinePlayback.unreachable : OnlinePlayback.unreachable,
               button: commandButton("Try Again", "arrow.clockwise", primary: true, action: again))
 }
 

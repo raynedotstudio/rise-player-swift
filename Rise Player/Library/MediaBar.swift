@@ -8,12 +8,13 @@ final class MediaBar: NSView {
     private static let coverSide: CGFloat = 104
 
     private let glass = GlassView()
-    /// The colour of the cover, over the glass so that it is there in a window behind others too.
+    /// A little of the cover's colour over the glass, which has some too. In a window behind others that loses its own.
     private let wash = FillView(corners: 20)
     private let cover = BarCover()
     private let names = AreaButton("Open Now Playing") { RootViewController.current?.showPlayer() }
-    private let title = label("", 14, .semibold)
-    private let artist = LinkField()
+    /// Solid, as the glass would let what is behind it into the colours of the system.
+    private let title = label("", 14, .semibold, .controlInk)
+    private let artist = LinkField(Theme.ink(0.72))
     private let elsewhere = label("", 12)
     private let seek = SeekBar()
     private let times = Times()
@@ -52,7 +53,7 @@ final class MediaBar: NSView {
 
         let player = Player.shared
         player.$now.receive(on: RunLoop.main).sink { [weak self] now in if let now { self?.show(now) } }.store(in: &follow)
-        NotificationCenter.default.publisher(for: .spotifyDevicesChanged).receive(on: RunLoop.main).sink { [weak self] _ in self?.showDevice() }.store(in: &follow)
+        NotificationCenter.default.publisher(for: .spotifyDevicesChanged).merge(with: NotificationCenter.default.publisher(for: .outputsChanged)).receive(on: RunLoop.main).sink { [weak self] _ in self?.showDevice() }.store(in: &follow)
         player.$castsTo.receive(on: RunLoop.main).sink { [weak self] _ in self?.showDevice() }.store(in: &follow)
         player.$videoSize.receive(on: RunLoop.main).sink { [weak self] _ in self?.shape(animated: true) }.store(in: &follow)
         player.$accent.receive(on: RunLoop.main).sink { [weak self] _ in self?.tint() }.store(in: &follow)
@@ -85,7 +86,7 @@ final class MediaBar: NSView {
     }
 
     private func showDevice() {
-        let device = Player.shared.castsTo ?? Player.shared.online.playsOn
+        let device = Player.shared.elsewhere
         elsewhere.isHidden = device == nil
         elsewhere.stringValue = device.map { (artist.isHidden ? "" : "  •  ") + "Playing on \($0)" } ?? ""
         elsewhere.textColor = Theme.accentForWords
@@ -121,17 +122,21 @@ final class MediaBar: NSView {
         guard settings.bool("Look.Tint"), settings.bool(isVideo ? "Look.VideoTint" : "Look.BarTint"), let accent = Player.shared.accent else { return paint(nil) }
         let args: JSON = ["colour": accent.rgb, "lightTheme": !Theme.isDark(self), "tone": settings.string("Look.TintColour").lowercased()]
         let colour = ((try? Core.call("colour.barTint", args)).flatMap(Core.object) as? NSNumber).map { NSColor(rgb: $0.intValue) }
-        paint(colour?.withAlphaComponent(0.7))
+        paint(colour)
     }
 
+    private var painted: NSColor?
+
     private func paint(_ colour: NSColor?) {
-        guard colour != wash.colour else { return }
+        guard colour != painted else { return }
+        painted = colour
+        glass.tint = colour?.withAlphaComponent(0.3)
         if Motion.isOn, window != nil {
             let fade = CATransition()
             fade.duration = 0.4
             wash.layer?.add(fade, forKey: "fade")
         }
-        wash.colour = colour
+        wash.colour = colour?.withAlphaComponent(0.42)
     }
 
     override func viewDidChangeEffectiveAppearance() { tint() }

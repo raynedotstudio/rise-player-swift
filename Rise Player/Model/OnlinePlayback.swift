@@ -21,6 +21,7 @@ final class OnlinePlayback {
         }
         apple.ended = { [weak player] in player?.ended() }
         apple.again = { [weak player] in player?.openAgain() }
+        apple.broke = { [weak player] in player?.broke($0) }
         apple.stationSong = { [weak self] path, song in
             self?.streaming.call("noteStationSong", ["path": path, "song": Self.json(["title": song.title, "artist": song.artist, "album": song.album])])
             self?.player.retitle(path, title: song.title, artist: song.artist, album: song.album)
@@ -223,7 +224,7 @@ final class OnlinePlayback {
                           features: .init(audio: 1, video: 0, subtitles: 0, chapters: 0, seekable: !apple.isStation),
                           metadata: .init(title: heard.title, mediaTitle: heard.title, artist: heard.artist, album: heard.album))
         } catch let failure as AppleMusicPlayer.Failure {
-            if failure.needsSubscription, let copy = await streaming.ask(String.self, "fallback", ["path": path]) { throw Instead(path: copy, why: failure.words) }
+            if failure.playsElsewhere, let copy = await streaming.ask(String.self, "fallback", ["path": path]) { throw Instead(path: copy, why: failure.words) }
             throw Refused(words: Streaming.isOnline ? failure.words : Self.unreachable)
         }
     }
@@ -321,8 +322,15 @@ final class OnlinePlayback {
             apple.stop()
             player.followMacVolume(false)
         } else {
+            AirPlay.shared.drop()
             streaming.call("player.stop", ["provider": service.rawValue])
         }
+    }
+
+    /// The app ends. The services' players are programs of their own, which would go on without it, and keep the next one from starting.
+    func close() {
+        leave()
+        if streaming.isOpen { streaming.call("player.closeAll") }
     }
 
     var state: RisePlayerState? {
@@ -333,7 +341,7 @@ final class OnlinePlayback {
         guard let service, let handle = streaming.openHandle else { return nil }
         var web = RiseWebState()
         _ = rise_client_player_state(handle, service.number, &web)
-        return RisePlayerState(playing: web.playing, seekable: web.has_media && web.duration_ms > 0, position_ms: web.position_ms, duration_ms: web.duration_ms)
+        return RisePlayerState(playing: web.playing, seekable: web.has_media && web.duration_ms > 0, position_ms: max(0, web.position_ms - AirPlay.shared.behind), duration_ms: web.duration_ms)
     }
 
     private func tell(_ method: String, _ args: JSON = [:]) -> Bool {
@@ -344,11 +352,13 @@ final class OnlinePlayback {
 
     func togglePause() -> Bool {
         if service == .appleMusic { apple.toggle(); return true }
+        AirPlay.shared.drop()
         return tell("player.toggle")
     }
 
     @discardableResult func seek(to ms: Int64) -> Bool {
         if service == .appleMusic { apple.seek(to: ms); return true }
+        AirPlay.shared.drop()
         return tell("player.seek", ["position": ms])
     }
 
@@ -356,7 +366,7 @@ final class OnlinePlayback {
     func setUp(speed: Double? = nil) {
         guard let service else { return }
         guard service != .appleMusic else { return speed.map(apple.set(speed:)) ?? () }
-        let settings: JSON = ["volume": min(player.volume, 100), "isMuted": player.isMuted, "crossfadeSeconds": Engine.crossfade,
+        let settings: JSON = ["volume": min(player.helperVolume.level, 100), "isMuted": player.helperVolume.isMuted, "crossfadeSeconds": Engine.crossfade,
                               "smartVolume": Settings.shared.bool("Player.SmartVolume")]
         streaming.call("player.setUp", ["provider": service.rawValue, "settings": settings])
     }
@@ -365,6 +375,7 @@ final class OnlinePlayback {
     func skip() -> Bool {
         guard goesOn else { return false }
         if service == .appleMusic { apple.skip(); return true }
+        AirPlay.shared.drop()
         return tell("player.skip")
     }
 
@@ -399,7 +410,13 @@ final class OnlinePlayback {
 
     // MARK: Spotify's other devices
 
-    struct Device: Decodable { var id: String; var name: String; var kind: String; var isActive: Bool; var isHere: Bool; var volume: Int? }
+    struct Device: Decodable { var id: String; var name: String; var kind: String; var isActive: Bool; var isHere: Bool; var volume: Int?
+        var symbol: String {
+            let kind = kind.lowercased()
+            let symbols = [("phone", "iphone"), ("tablet", "ipad"), ("computer", "laptopcomputer"), ("tv", "tv"), ("console", "gamecontroller"), ("car", "car"), ("watch", "applewatch")]
+            return symbols.first { kind.contains($0.0) }?.1 ?? "hifispeaker"
+        }
+    }
 
     var devices: [Device] { service == .spotify ? streaming.call([Device].self, "spotify.devices") ?? [] : [] }
 

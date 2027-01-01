@@ -10,7 +10,7 @@ final class AppleMusicPlayer {
     struct Failure: LocalizedError {
         var words: String
         /// The song may well play from somewhere else.
-        var needsSubscription = false
+        var playsElsewhere = false
         var errorDescription: String? { words }
     }
 
@@ -19,6 +19,8 @@ final class AppleMusicPlayer {
     /// It has gone on to what was to follow.
     var wentOn: ((String, Heard) -> Void)?
     var ended: (() -> Void)?
+    /// It could not go on with what was paused.
+    var broke: ((String) -> Void)?
     /// The station has another song on.
     var stationSong: ((String, Heard) -> Void)?
 
@@ -36,6 +38,7 @@ final class AppleMusicPlayer {
     private var length = 0.0
     private var speed = 1.0
     private var timer: Timer?
+    private var resuming: Task<Void, Never>?
     private var preparing: Task<Void, Never>?
     private var player: ApplicationMusicPlayer { .shared }
 
@@ -64,19 +67,28 @@ final class AppleMusicPlayer {
             if !plays {
                 try await start(path, at: position, turn)
             }
-        } catch let error where !(error is CancellationError) && !(error is Failure) {
+        } catch let error where !(error is CancellationError) && (error as? Failure)?.playsElsewhere != false {
             guard turn == self.turn else { throw CancellationError() }
             if let subscription = try? await MusicSubscription.current, !subscription.canPlayCatalogContent {
-                throw Failure(words: "Playing Apple Music needs a subscription. Check who is signed in to the Music app.", needsSubscription: true)
+                throw Failure(words: "Playing Apple Music needs a subscription. Check who is signed in to the Music app.", playsElsewhere: true)
             }
-            throw Failure(words: "Apple Music couldn’t play this. \(error.localizedDescription)")
+            throw error as? Failure ?? Failure(words: "Apple Music couldn’t play this. \(error.localizedDescription)")
         }
         self.path = path
         self.speed = 1
         set(speed: speed)
         began()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        watch()
         return heard
+    }
+
+    private func watch() {
+        timer?.invalidate()
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        timer.tolerance = 0.05
+        // The next song is also to follow while a menu is open.
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     /// MusicKit now and then never answers, mostly when a song is played again, or says that it failed when it has just lost
@@ -85,7 +97,7 @@ final class AppleMusicPlayer {
         var failure: Error?
         var queue = try await Self.queue(for: path)
         guard turn == self.turn else { throw CancellationError() }
-        for (attempt, limit) in [(1, 5.0), (2, 5), (3, 10)] {
+        for (attempt, limit) in [(1, 5.0), (2, 5), (3, 10), (4, 10)] {
             do {
                 player.queue = queue
                 var answered = try await answers("prepare", attempt, within: limit) { try await self.player.prepareToPlay() }
@@ -103,7 +115,7 @@ final class AppleMusicPlayer {
                 failure = error
             }
             player.stop()
-            if failure != nil, attempt < 3 {
+            if failure != nil, attempt < 4 {
                 // It says no more than that it failed, also of a song that the listener's country does not have under this number.
                 let was = Self.number[path], answer = await Self.lookUp(path)
                 guard turn == self.turn else { throw CancellationError() }
@@ -117,7 +129,8 @@ final class AppleMusicPlayer {
                 guard turn == self.turn else { throw CancellationError() }
             }
         }
-        throw failure ?? Failure(words: "Apple Music isn’t answering. Try again in a moment.")
+        // Its own words for this are only a number.
+        throw Failure(words: failure == nil ? "Apple Music isn’t answering. Try again in a moment." : "Apple Music couldn’t play this song just now. Try again in a moment.", playsElsewhere: true)
     }
 
     private static let log = Logger(subsystem: "studio.rayne.rise.player", category: "music")
@@ -308,7 +321,36 @@ final class AppleMusicPlayer {
             return player.pause()
         }
         guard path != nil else { return again?() ?? () }
-        Task { try? await player.play() }
+        resume()
+    }
+
+    /// After a long pause the system's player may have let go of the song, or not answer. It is then opened anew where it was.
+    private func resume() {
+        guard resuming == nil, let path else { return }
+        let turn = turn, at = isStation ? 0 : Int64(max(lastTime, player.playbackTime) * 1000)
+        resuming = Task {
+            defer { if turn == self.turn { resuming = nil } }
+            if (try? await answers("go on", 1, within: 3) { try await self.player.play() }) == true { return }
+            guard turn == self.turn, player.state.playbackStatus != .playing else { return }
+            // What it has open meanwhile is no sign that the song is over.
+            timer?.invalidate()
+            let following = next
+            preparing?.cancel()
+            (next, preparing) = (nil, nil)
+            do {
+                try await start(path, at: at, turn)
+                guard turn == self.turn else { return }
+                began()
+                lastTime = Double(at) / 1000
+                if speed != 1 { player.state.playbackRate = Float(speed) }
+                watch()
+                prepare(following)
+            } catch {
+                guard turn == self.turn else { return }
+                watch()
+                broke?((error as? Failure)?.words ?? "Apple Music couldn’t go on with this. \(error.localizedDescription)")
+            }
+        }
     }
 
     /// The song had ended, and the listener plays it once more.
@@ -339,6 +381,8 @@ final class AppleMusicPlayer {
         timer = nil
         preparing?.cancel()
         preparing = nil
+        resuming?.cancel()
+        resuming = nil
         (path, next, entry, stationTitle, over) = (nil, nil, nil, "", nil)
         (isPaused, lastTime, length) = (false, 0, 0)
     }

@@ -11,6 +11,8 @@ final class SeekBar: NSView {
     private let tip = label("", 11, .medium, .white)
     private let bubble = FillView(.black.withAlphaComponent(0.75), corners: 6)
     private let picture = SeekPreview()
+    /// Its own colour, where it lies over a picture.
+    var tint: NSColor? { didSet { needsDisplay = true } }
     /// Told the time under the pointer while it is dragged.
     var preview: ((Int64) -> Void)?
 
@@ -59,7 +61,7 @@ final class SeekBar: NSView {
         parts(of: track).addClip()
         NSColor.labelColor.withAlphaComponent(strong ? 0.45 : 0.2).setFill()
         track.fill()
-        Theme.accentForWords.setFill()
+        (tint ?? Theme.accentForWords).setFill()
         NSRect(x: track.minX, y: track.minY, width: max(x - track.minX, 0), height: height).fill()
         NSGraphicsContext.restoreGraphicsState()
         drawLoop(track)
@@ -199,8 +201,11 @@ final class Times {
     let elapsed = WordButton("Switch between elapsed and remaining time") { Settings.shared.set("Player.TimeRemaining", !Settings.shared.bool("Player.TimeRemaining")) }
     let total = label("0:00", 11, .regular, .secondaryLabelColor)
     private var follow: Set<AnyCancellable> = []
+    /// There whatever the setting is, where they have a line of their own.
+    private let isAlways: Bool
 
-    init() {
+    init(always: Bool = false) {
+        isAlways = always
         total.font = Typeface.digits(11, .regular)
         total.setContentCompressionResistancePriority(.required, for: .horizontal)
         total.setContentHuggingPriority(.required, for: .horizontal)
@@ -224,7 +229,7 @@ final class Times {
     }
 
     private func arrange() {
-        let beside = Settings.shared.bool("Player.TimeOnSeekBar")
+        let beside = isAlways || Settings.shared.bool("Player.TimeOnSeekBar")
         elapsed.isHidden = !beside
         total.isHidden = !beside
         show(Player.shared.position, Player.shared.duration)
