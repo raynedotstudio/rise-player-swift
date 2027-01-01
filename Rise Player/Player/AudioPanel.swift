@@ -46,7 +46,12 @@ final class AudioPanel: NSViewController {
         cast.setAccessibilityLabel("Play on")
         player.$castsTo.receive(on: RunLoop.main).sink { cast.title = $0 ?? "This Mac" }.store(in: &follow)
 
-        let rows = form([("Output", output), ("Play on", cast), ("Equaliser", equaliser), ("Crossfade", crossfade), ("Volume boost", boost), ("Even out volume", smart)])
+        // Spotify's own devices, for its songs.
+        let isSpotify = player.online.service == .spotify
+        let spotify = ChoiceButton("Spotify device") { StreamingPart.devices() }
+        NotificationCenter.default.publisher(for: .spotifyDevicesChanged).receive(on: RunLoop.main).sink { _ in spotify.refresh() }.store(in: &follow)
+
+        let rows = form([("Output", output), ("Play on", cast)] + (isSpotify ? [("Spotify on", spotify)] : []) + [ ("Equaliser", equaliser), ("Crossfade", crossfade), ("Volume boost", boost), ("Even out volume", smart)])
         rows.cell(for: smart)?.xPlacement = .leading
         output.widthAnchor.constraint(equalToConstant: 170).isActive = true
         view.add(line, rows)

@@ -52,6 +52,7 @@ final class MediaBar: NSView {
 
         let player = Player.shared
         player.$now.receive(on: RunLoop.main).sink { [weak self] now in if let now { self?.show(now) } }.store(in: &follow)
+        NotificationCenter.default.publisher(for: .spotifyDevicesChanged).receive(on: RunLoop.main).sink { [weak self] _ in self?.showDevice() }.store(in: &follow)
         player.$castsTo.receive(on: RunLoop.main).sink { [weak self] _ in self?.showDevice() }.store(in: &follow)
         player.$videoSize.receive(on: RunLoop.main).sink { [weak self] _ in self?.shape(animated: true) }.store(in: &follow)
         player.$accent.receive(on: RunLoop.main).sink { [weak self] _ in self?.tint() }.store(in: &follow)
@@ -84,7 +85,7 @@ final class MediaBar: NSView {
     }
 
     private func showDevice() {
-        let device = Player.shared.castsTo
+        let device = Player.shared.castsTo ?? Player.shared.online.playsOn
         elsewhere.isHidden = device == nil
         elsewhere.stringValue = device.map { (artist.isHidden ? "" : "  •  ") + "Playing on \($0)" } ?? ""
         elsewhere.textColor = Theme.accentForWords

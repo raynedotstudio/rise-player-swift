@@ -225,10 +225,19 @@ enum PlaybackMenus {
 
     static func queueEdits() -> [NSMenuItem] {
         let queue = player.queue
-        return [ActionItem("Save as Playlist…", Icon.playlist) { Actions.saveQueue() }.enabled(!queue.files.isEmpty),
+        return [ActionItem("Add Files…", Icon.new) { addFiles() }, ActionItem("Save as Playlist…", Icon.playlist) { Actions.saveQueue() }.enabled(!queue.files.isEmpty),
                 ActionItem("Remove Duplicates", "rectangle.stack.badge.minus") { player.removeDuplicates() }.enabled(queue.files.count > 1),
                 ActionItem("Clear History", Icon.forget) { player.clearPlayed() }.enabled(!queue.played.isEmpty),
                 ActionItem("Clear Up Next", Icon.trash) { player.clearUpNext() }.enabled(!queue.upNext.isEmpty)]
+    }
+
+    /// Files and folders that are chosen, at the end of the queue.
+    static func addFiles() {
+        Actions.panel("Add", folders: true, files: true) { urls in
+            let paths = (try? Core.call("media.droppedToQueue", ["paths": urls.map(\.path)])).flatMap(Core.object) as? [String] ?? []
+            guard !paths.isEmpty else { return Notices.show("Nothing to add", "There’s nothing in there that plays.", symbol: "music.note") }
+            player.insert(paths, before: nil)
+        }
     }
 
     static func queue() -> NSMenuItem {
@@ -317,8 +326,10 @@ enum PlaybackMenus {
         items.append(.separator())
         if hidden.contains(.compactOverlay) { items.append(showing("compactOverlay", "Pop-Out Player")) }
         if hidden.contains(.fullScreen), let full = Commands.all["fullScreen"] { items.append(ActionItem(full.isOn() ? "Exit Full Screen" : "Enter Full Screen", full.symbol) { full.run() }) }
-        items += [.separator(), submenu("Add To", Icon.addTo, Actions.addToMenu([now.path])), command("share"), .separator(),
-                  submenu("More", Icon.more, [command("mediaInformation"), command("openFileLocation"), .separator(), submenu("Open", "folder", TransportRow.openings()), customise(), command("settings"),
+        let song = (Library.shared.recent()?.rows(for: [now.path]) ?? []).prefix(1).map { $0 }
+        items += [.separator(), submenu("Add To", Icon.addTo, Actions.addToMenu([now.path]))] + Actions.favouriteItems(song)
+            + [song.isEmpty ? command("share") : submenu("Share", Icon.share, Actions.shareItems(song)), .separator()] + (song.first.map(Actions.goingItems) ?? []) + [.separator(),
+                  submenu("More", Icon.more, (song.isEmpty ? [] : Actions.moreItems(song).filter { $0.title != "Show in Finder" } + [.separator()]) + [command("mediaInformation"), command("openFileLocation"), .separator(), submenu("Open", "folder", TransportRow.openings()), customise(), command("settings"),
                                               .separator(), command("console")])]
         return .brief(items)
     }

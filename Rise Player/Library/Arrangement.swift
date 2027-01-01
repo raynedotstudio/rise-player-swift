@@ -23,7 +23,9 @@ final class Arrangement {
     var hasLayouts: Bool { !details.isEmpty }
 
     private(set) var sort: Sort
-    private(set) var group: GroupBy
+    /// While everything is on this Mac there is one source, and nothing to group by it.
+    var group: GroupBy { chosenGroup == .source && !hasSources ? .none : chosenGroup }
+    private var chosenGroup: GroupBy
     private(set) var groupsDescend: Bool
     private(set) var layout: CardLayout
     private(set) var size: CardSize
@@ -83,7 +85,7 @@ final class Arrangement {
         // Songs begin with a heading for every letter, as on Windows.
         let first: GroupBy = name == "Songs" ? .title : .none
         let wanted = kept.word("Group").flatMap(GroupBy.init) ?? first
-        group = groups.contains { $0.by == wanted } || wanted == .source ? wanted : .none
+        chosenGroup = groups.contains { $0.by == wanted } || wanted == .source ? wanted : .none
         groupsDescend = kept.bool("GroupDescending", false)
         layout = kept.bool("Flow", false) ? .flow : kept.bool("Rows", false) ? .horizontal : .vertical
         self.size = kept.text("Size").flatMap(CardSize.init) ?? size
@@ -128,7 +130,7 @@ final class Arrangement {
     var source: String? {
         let chosen = Settings.shared.int("Library.SourceFilter")
         let names = ["all", "local", "streaming", "appleMusic", "spotify"]
-        guard !services.isEmpty, names.indices.contains(chosen) else { return nil }
+        guard hasSources, names.indices.contains(chosen) else { return nil }
         let answer = (try? Core.call("library.sourceFilter", ["chosen": names[chosen], "services": services.map(\.source)])).flatMap(Core.object) as? String
         return answer == "all" ? nil : answer
     }
@@ -153,7 +155,7 @@ final class Arrangement {
     func choose(sort by: String? = nil, descending: Bool? = nil) {
         let before = sort
         sort = Sort(by: by ?? sort.by, descending: descending ?? sort.descending)
-        if section != nil { (group, groupsDescend) = Groups.afterSort(group, groupsDescend, before: before, after: sort) }
+        if section != nil { (chosenGroup, groupsDescend) = Groups.afterSort(chosenGroup, groupsDescend, before: before, after: sort) }
         let kept = Kept(name)
         kept.keep(word: "Sort", sort.by)
         kept.keep("Descending", sort.descending)
@@ -162,7 +164,7 @@ final class Arrangement {
     }
 
     func choose(group by: GroupBy) {
-        group = by
+        chosenGroup = by
         if section != nil { groupsDescend = Groups.startsDescending(by, sort) }
         keepGroup()
         changed()
@@ -176,7 +178,7 @@ final class Arrangement {
 
     private func keepGroup() {
         let kept = Kept(name)
-        kept.keep(word: "Group", group.rawValue)
+        kept.keep(word: "Group", chosenGroup.rawValue)
         kept.keep("GroupDescending", groupsDescend)
     }
 
@@ -255,61 +257,60 @@ final class Arrangement {
     var hasGroups: Bool { groups.count > 1 }
 
     /// Whose songs to show, which goes for every page.
-    func sourceItems() -> [NSMenuItem] {
+    private func sourceMenu() -> NSMenuItem {
         let now = source
-        let sources: [(Int, String?, String)] = [(0, nil, "All Sources"), (1, "local", "On This Mac")]
+        let sources: [(Int, String?, String)] = [(0, nil, "All"), (1, "local", "On This Mac")]
             + services.map { ($0.source == "spotify" ? 4 : 3, $0.source, $0.title) }
-        return sources.map { number, source, title in
+        let menu = submenu("Source", "music.note.house", sources.map { number, source, title in
             let item = ActionItem(title, on: source == now) { Settings.shared.set("Library.SourceFilter", number); self.changed() }
             return number > 2 ? item.logo(source ?? "") : item
-        }
+        })
+        if now != nil { menu.state = .on }
+        return menu
     }
 
-    var sourceTitle: String { source.map { now in now == "local" ? "On This Mac" : services.first { $0.source == now }?.title ?? "" } ?? "All Sources" }
-
-    /// The source has a button of its own in the toolbar, and is among the rest in the View menu.
-    func filterItems(withSource: Bool = true) -> [NSMenuItem] {
-        let sources = withSource && hasSources ? [submenu("Source", nil, sourceItems())] : []
-        guard let section else { return sources }
+    func filterItems() -> [NSMenuItem] {
+        let clear = ActionItem("Clear Filters", "xmark") { self.clearFilter() }
+        clear.isEnabled = isFiltered
+        var items = hasSources ? [sourceMenu()] : []
+        // The playlists have nothing else to go by.
+        guard let section else { return items.isEmpty ? [] : items + [.separator(), clear] }
         let usual = Groups.usual(section)
-        var items: [NSMenuItem] = sources
-        if section != .videos {
-            items += [ActionItem("Favourites", on: onlyFavourites) { self.onlyFavourites.toggle(); self.changed() }, .separator()]
-        }
-        func menu<T: Equatable>(_ title: String, _ now: T?, _ all: [(String, T)], _ choose: @escaping (T?) -> Void) {
+        items.append(ActionItem("Favourites", "star", on: onlyFavourites) { self.onlyFavourites.toggle(); self.changed() })
+        func menu<T: Equatable>(_ title: String, _ picture: String, _ now: T?, _ all: [(String, T)], _ choose: @escaping (T?) -> Void) {
             guard !all.isEmpty else { return }
-            let item = submenu(title, nil, [ActionItem("Any", on: now == nil) { choose(nil) }, .separator()] + all.map { name, value in
+            let item = submenu(title, picture, [ActionItem("Any", on: now == nil) { choose(nil) }, .separator()] + all.map { name, value in
                 ActionItem(name, on: now == value) { choose(value) }
             })
             if now != nil { item.state = .on }
             items.append(item)
         }
-        menu("Genre", filter.genre, choices.genres.map { ($0, $0) }) { value in self.set { $0.genre = value } }
-        menu("Decade", filter.decade, choices.decades.map { ("\($0)s", $0) }) { value in self.set { $0.decade = value } }
-        menu("Date Added", filter.addedDays, usual.days.map { ($0 >= 365 ? "Last Year" : "Last \($0) Days", $0) }) { value in self.set { $0.addedDays = value } }
-        if choices.hasRatings {
-            menu("Rating", filter.minRating, usual.ratings.map { ($0 == 5 ? "5 Stars" : "\($0) Stars and Up", $0) }) { value in self.set { $0.minRating = value } }
+        // A chosen one stays when the library no longer has it, so that it can be seen and undone.
+        let genres = choices.genres + [filter.genre].compactMap { $0 }.filter { !choices.genres.contains($0) }
+        let decades = choices.decades + [filter.decade].compactMap { $0 }.filter { !choices.decades.contains($0) }
+        menu("Genre", "guitars", filter.genre, genres.map { ($0, $0) }) { value in self.set { $0.genre = value } }
+        menu("Decade", "calendar", filter.decade, decades.map { ("\($0)s", $0) }) { value in self.set { $0.decade = value } }
+        menu("Date Added", "clock", filter.addedDays, usual.days.map { ($0 >= 365 ? "Last Year" : "Last \($0) Days", $0) }) { value in self.set { $0.addedDays = value } }
+        if choices.hasRatings || filter.minRating != nil {
+            menu("Rating", "star.leadinghalf.filled", filter.minRating, usual.ratings.map { ($0 == 5 ? "5 Stars" : "\($0) Stars and Up", $0) }) { value in self.set { $0.minRating = value } }
         }
         let lengths = usual.lengths
-        menu("Length", lengths.firstIndex { $0.from == filter.from && $0.to == filter.to && (filter.from != nil || filter.to != nil) }, lengths.enumerated().map { ($1.title, $0) }) { place in
+        menu("Length", "timer", lengths.firstIndex { $0.from == filter.from && $0.to == filter.to && (filter.from != nil || filter.to != nil) }, lengths.enumerated().map { ($1.title, $0) }) { place in
             self.set { $0.from = place.flatMap { lengths[$0].from }; $0.to = place.flatMap { lengths[$0].to } }
         }
-        let clear = ActionItem("Clear Filters") { self.clearFilter() }
-        clear.isEnabled = isFiltered
         return items + [.separator(), clear]
     }
 
     /// What the filter button says: what is chosen, or how much when that would be long.
     var filterTitle: String {
-        guard let section else { return "None" }
         var parts: [String] = []
-        if source != nil { parts.append(sourceTitle) }
+        if let now = source { parts.append(now == "local" ? "On This Mac" : services.first { $0.source == now }?.title ?? "") }
         if onlyFavourites { parts.append("Favourites") }
         if let genre = filter.genre { parts.append(genre) }
         if let decade = filter.decade { parts.append("\(decade)s") }
         if let days = filter.addedDays { parts.append(days >= 365 ? "Last Year" : "Last \(days) Days") }
         if let stars = filter.minRating { parts.append(stars == 5 ? "5 Stars" : "\(stars) Stars and Up") }
-        if filter.from != nil || filter.to != nil {
+        if let section, filter.from != nil || filter.to != nil {
             parts.append(Groups.lengths(section).first { $0.from == filter.from && $0.to == filter.to }?.title ?? "Length")
         }
         return parts.isEmpty ? "None" : parts.count < 3 ? parts.joined(separator: ", ") : "\(parts.count) Filters"
@@ -337,7 +338,6 @@ final class Arrangement {
 
     private weak var sorting: ToolMenu?
     private weak var filtering: ToolMenu?
-    private weak var sourcing: ToolMenu?
     private var layouts: ToolChoice?
 
     /// Sort, filter and view, for the toolbar of the window.
@@ -348,15 +348,10 @@ final class Arrangement {
         }
         self.sorting = sorting
         var first: [NSToolbarItem] = [sorting]
-        if section != nil {
-            let filtering = ToolMenu("Filter", "line.3.horizontal.decrease") { [weak self] in self?.filterItems(withSource: false) ?? [] }
+        if section != nil || name == "Playlists" {
+            let filtering = ToolMenu("Filter", "line.3.horizontal.decrease") { [weak self] in self?.filterItems() ?? [] }
             self.filtering = filtering
             first.append(filtering)
-        }
-        if section != .videos, name != "Home" {
-            let sourcing = ToolMenu("Source", "music.note.house") { [weak self] in self?.sourceItems() ?? [] }
-            self.sourcing = sourcing
-            first.append(sourcing)
         }
         defer { refreshTools() }
         guard hasLayouts else { return [first] }
@@ -381,16 +376,9 @@ final class Arrangement {
     func refreshTools() {
         if let sorting { sorting.toolTip = "Sort By: \(sortTitle)" }
         if let filtering {
-            let isOn = onlyFavourites || filter != Scope.Filter()
-            filtering.toolTip = isOn ? "Filter: \(filterTitle)" : "Filter"
-            filtering.image = NSImage(systemSymbolName: isOn ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease", accessibilityDescription: filtering.toolTip)
-        }
-        if let sourcing {
-            let now = source
-            sourcing.isHidden = !hasSources
-            sourcing.toolTip = "Source: \(sourceTitle)"
-            sourcing.image = now.flatMap { $0 == "local" ? nil : ServiceLogo.image($0) }
-                ?? NSImage(systemSymbolName: now == nil ? "music.note.house" : "desktopcomputer", accessibilityDescription: sourcing.toolTip)
+            filtering.isHidden = section == nil && !hasSources
+            filtering.toolTip = isFiltered ? "Filter: \(filterTitle)" : "Filter"
+            filtering.image = NSImage(systemSymbolName: isFiltered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease", accessibilityDescription: filtering.toolTip)
         }
         layouts?.selected = layout.rawValue
     }

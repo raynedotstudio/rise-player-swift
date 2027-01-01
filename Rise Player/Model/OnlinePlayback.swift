@@ -403,6 +403,9 @@ final class OnlinePlayback {
 
     var devices: [Device] { service == .spotify ? streaming.call([Device].self, "spotify.devices") ?? [] : [] }
 
+    /// The other device of the listener that plays instead of this Mac.
+    var playsOn: String? { devices.first { $0.isActive && !$0.isHere }?.name }
+
     func play(on device: Device) {
         Task {
             if await streaming.ask(Bool.self, "spotify.playOn", ["id": device.id]) != true {

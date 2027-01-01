@@ -10,7 +10,9 @@ final class LyricsPanel: NSViewController {
     private let column = FlippedView()
     private let message = label("", 13, .regular, .secondaryLabelColor)
     private let again = ActionButton(title: "Search Again", image: nil) { SongLyrics.shared.searchAgain() }
-    private let resync = ActionButton(title: "Jump to Current Line", image: symbol("arrow.down.to.line", 12)) {}
+    private let resync = NSButton(title: "Jump to Current Line", target: nil, action: nil)
+    /// Whether the line that is sung is further up than what shows.
+    private var isAbove: Bool?
     private var pin: IconButton!, more: IconButton!, style: IconButton!
     private var lines: [LyricsLine] = []
     private var tail: [NSView] = []
@@ -27,7 +29,7 @@ final class LyricsPanel: NSViewController {
     private var slow: Timer?
     private var isWatching = false
     /// The listener is looking for something, so the page stays where they put it.
-    private var isBrowsing = false { didSet { resync.isHidden = !isBrowsing || lyrics.sheet?.isTimed != true } }
+    private var isBrowsing = false { didSet { resync.isHidden = !isBrowsing || lyrics.sheet?.isTimed != true; pointBack() } }
     private var browsing: DispatchWorkItem?
     private var follow: Set<AnyCancellable> = []
 
@@ -55,6 +57,11 @@ final class LyricsPanel: NSViewController {
         scroll.scrollerStyle = .overlay
         scroll.documentView = column
         for button in [again, resync] { button.bezelStyle = .push; button.isHidden = true }
+        resync.controlSize = .large
+        if #available(macOS 26.0, *) {
+            resync.bezelStyle = .glass
+            resync.borderShape = .capsule
+        }
         resync.imagePosition = .imageLeading
         resync.target = self
         resync.action = #selector(comeBack)
@@ -79,6 +86,8 @@ final class LyricsPanel: NSViewController {
                  message.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
                  again.topAnchor.constraint(equalTo: message.bottomAnchor, constant: 12), again.centerXAnchor.constraint(equalTo: view.centerXAnchor),
                  resync.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14), resync.centerXAnchor.constraint(equalTo: view.centerXAnchor))
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.publisher(for: NSView.boundsDidChangeNotification, object: scroll.contentView).sink { [weak self] _ in self?.pointBack() }.store(in: &follow)
         NotificationCenter.default.publisher(for: NSScrollView.willStartLiveScrollNotification, object: scroll).sink { [weak self] _ in self?.browse() }.store(in: &follow)
         NotificationCenter.default.publisher(for: NSScrollView.didEndLiveScrollNotification, object: scroll).sink { [weak self] _ in self?.browse() }.store(in: &follow)
         lyrics.$version.receive(on: RunLoop.main).sink { [weak self] _ in self?.show() }.store(in: &follow)
@@ -285,7 +294,7 @@ final class LyricsPanel: NSViewController {
             active = line
             let fades = lyrics.settings["fadeInactiveLines"] as? Bool ?? true
             for (index, view) in lines.enumerated() { view.set(index == line ? .sung : index < line ? .past : .coming, away: isBrowsing ? 0 : abs(index - max(line, 0)), fades: fades, animated: animated) }
-            if !isBrowsing { go(to: line, animated: animated) }
+            if isBrowsing { pointBack() } else { go(to: line, animated: animated) }
             hasPlace = true
         }
         if lines.indices.contains(line) { lines[line].sing(now.position_ms) }
@@ -301,6 +310,15 @@ final class LyricsPanel: NSViewController {
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.comeBack() } }
         browsing = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+    }
+
+    /// The arrow points to where the line is from here.
+    private func pointBack() {
+        guard isBrowsing else { return }
+        let above = !lines.indices.contains(active) || lines[active].frame.minY - Self.top < scroll.contentView.bounds.minY
+        guard above != isAbove else { return }
+        isAbove = above
+        resync.image = NSImage(systemSymbolName: above ? "arrow.up" : "arrow.down", accessibilityDescription: nil)
     }
 
     @objc private func comeBack() {

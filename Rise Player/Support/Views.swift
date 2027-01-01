@@ -303,8 +303,26 @@ extension NSColor {
 
 /// A button with a symbol, whose border the system shows under the pointer, as in the bars of its own apps.
 class IconButton: NSButton {
-    private let points: CGFloat
+    private var points: CGFloat
     private var handler: () -> Void
+    /// The system's own glass, for a button that lies over a picture. Before macOS 26 it is a plain round one.
+    func overPicture() {
+        showsBorderOnlyWhileMouseInside = false
+        if #available(macOS 26.0, *) {
+            bezelStyle = .glass
+            borderShape = .circle
+        } else {
+            bezelStyle = .circular
+        }
+    }
+
+    func resize(_ side: CGFloat, points: CGFloat) {
+        guard points != self.points else { return }
+        self.points = points
+        for one in constraints where one.firstItem === self && one.secondItem == nil && [.width, .height].contains(one.firstAttribute) { one.constant = side }
+        paint()
+    }
+
     /// What it stands for is on, or open.
     var isOn = false { didSet { paint() } }
     private var name = ""

@@ -24,6 +24,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
     private let search = NSSearchField()
     private let table = SongTable()
     private let nowCover = CoverView()
+    private let addFiles = ActionButton(title: "Add Files…", image: nil) { PlaybackMenus.addFiles() }
     private let nowTitle = label("", 13, .semibold)
     private let nowArtist = label("", 12, .regular, .secondaryLabelColor)
     private let nothing = label("", 13, .regular, .secondaryLabelColor)
@@ -87,6 +88,8 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
                  names.trailingAnchor.constraint(lessThanOrEqualTo: stopAfter.leadingAnchor, constant: -8), stopAfter.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
                  stopAfter.centerYAnchor.constraint(equalTo: card.centerYAnchor), card.heightAnchor.constraint(equalToConstant: 68))
 
+        card.menu = LaterMenu { MediaBar.menu().taken }
+
         table.style = .plain
         table.headerView = nil
         table.backgroundColor = .clear
@@ -113,10 +116,12 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         nothing.alignment = .center
 
         let buttons = stack(.horizontal, 2, isCompact ? [more] : [shuffle, repeats, find, more, pin, hide])
-        view.add(heading, count, buttons, card, tabs, search, scroll, nothing, foot)
+        view.add(heading, count, buttons, card, tabs, search, scroll, nothing, addFiles, foot)
         makeFoot()
         let under = scroll.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 8)
         searching = [under, scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8)]
+        addFiles.bezelStyle = .push
+        activate(addFiles.topAnchor.constraint(equalTo: nothing.bottomAnchor, constant: 12), addFiles.centerXAnchor.constraint(equalTo: nothing.centerXAnchor))
         // Without its heading and the song that plays it starts with the tabs, and the one button is beside them.
         if isCompact { [heading, count, card].forEach { $0.isHidden = true } }
         activate(heading.topAnchor.constraint(equalTo: view.topAnchor, constant: 4), heading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
@@ -247,6 +252,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         let before = songs.map { $0.paths.first ?? "" }, wasFor = listed
         songs = shown.map { all[$0] }
         listed = "\(tab) " + words.joined(separator: " ")
+        addFiles.isHidden = !shown.isEmpty || !words.isEmpty || tab != .upNext
         nothing.stringValue = shown.isEmpty ? (words.isEmpty ? tab.nothing : "No songs in the queue match") : ""
         wasFor == listed ? change(before) : table.reloadData()
         table.selectRowIndexes(IndexSet(shown.indices.filter { kept.contains(shown[$0]) }), byExtendingSelection: false)
@@ -287,7 +293,7 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
         let id = NSUserInterfaceItemIdentifier("row")
         let view = tableView.makeView(withIdentifier: id, owner: nil) as? QueueRow ?? QueueRow()
         view.identifier = id
-        view.show(songs[row])
+        view.show(songs[row], isSuggested: tab == .upNext && SmartQueue.added.contains(songs[row].paths.first ?? ""))
         return view
     }
 
@@ -325,9 +331,10 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
                                                      ActionItem("Move Down", Icon.down) { [weak self] in self?.player.nudge(picked[0], by: 1) }.enabled(row < shown.count - 1)]))
         }
         items.append(submenu("Add To", Icon.addTo, Array(Actions.addToMenu(picked.map { player.queue.files[$0] }).dropFirst())))
-        if isOne { items.append(.separator()) }
-        if isOne, !song.album.isEmpty { items.append(ActionItem("Go to Album", Icon.album) { Actions.openAlbum(of: song) }) }
-        if isOne, let artist = Library.shared.recent()?.artists(of: song).first, !artist.isEmpty { items.append(ActionItem("Go to Artist", Icon.artist) { Actions.openArtist(artist) }) }
+        let chosen = rows.filter(songs.indices.contains).map { songs[$0] }
+        items += Actions.favouriteItems(chosen) + [.separator()]
+        if isOne { items += Actions.goingItems(song) + [.separator()] }
+        items += [submenu("Share", Icon.share, Actions.shareItems(chosen)), submenu("More", Icon.more, Actions.moreItems(chosen))]
         items += [.separator(), ActionItem("Remove from Queue", Icon.remove) { [weak self] in self?.remove(rows) }]
         if isOne, !song.artist.isEmpty { items.append(ActionItem("Remove Everything by \(song.artist)", "person.crop.circle.badge.minus") { [weak self] in self?.player.removeEverything(by: song.artist) }) }
         return .brief(items)
@@ -435,23 +442,29 @@ private final class QueueRow: NSView {
     private let title = label("", 13, .medium)
     private let artist = label("", 12, .regular, .secondaryLabelColor)
     private let length = label("", 11, .regular, .secondaryLabelColor)
+    private let suggested = NSImageView(image: symbol("sparkles", 11) ?? NSImage())
 
     init() {
         super.init(frame: .zero)
         cover.pictureSize = .row
         length.setContentCompressionResistancePriority(.required, for: .horizontal)
         let names = stack(.vertical, 1, [title, artist])
-        add(cover, names, length)
+        suggested.contentTintColor = .secondaryLabelColor
+        suggested.toolTip = "Added by Smart queue"
+        suggested.setAccessibilityLabel("Added by Smart queue")
+        add(cover, names, suggested, length)
         cover.size(38, 38)
         activate(cover.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18), cover.centerYAnchor.constraint(equalTo: centerYAnchor),
                  names.leadingAnchor.constraint(equalTo: cover.trailingAnchor, constant: 10), names.centerYAnchor.constraint(equalTo: centerYAnchor),
-                 names.trailingAnchor.constraint(lessThanOrEqualTo: length.leadingAnchor, constant: -8),
+                 names.trailingAnchor.constraint(lessThanOrEqualTo: suggested.leadingAnchor, constant: -4),
+                 suggested.trailingAnchor.constraint(equalTo: length.leadingAnchor, constant: -6), suggested.centerYAnchor.constraint(equalTo: centerYAnchor),
                  length.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20), length.centerYAnchor.constraint(equalTo: centerYAnchor))
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ song: Entry) {
+    func show(_ song: Entry, isSuggested: Bool) {
+        suggested.isHidden = !isSuggested
         cover.symbol = song.isVideo ? "film" : "music.note"
         cover.show(song.paths.first)
         title.stringValue = song.title

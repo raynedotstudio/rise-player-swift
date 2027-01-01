@@ -33,7 +33,8 @@ final class TrackCard: NSView {
                  words.leadingAnchor.constraint(equalTo: cover.trailingAnchor, constant: 14), words.centerYAnchor.constraint(equalTo: cover.centerYAnchor), words.trailingAnchor.constraint(equalTo: inside.trailingAnchor, constant: -18),
                  widthAnchor.constraint(lessThanOrEqualToConstant: 420), widthAnchor.constraint(greaterThanOrEqualToConstant: 240))
         for one in [title, album, artist, device] { one.setContentCompressionResistancePriority(.init(400), for: .horizontal) }
-        Player.shared.$castsTo.receive(on: RunLoop.main).sink { [weak self] name in
+        Player.shared.$castsTo.map { _ in () }.merge(with: Player.shared.$now.map { _ in () }, NotificationCenter.default.publisher(for: .spotifyDevicesChanged).map { _ in () }).receive(on: RunLoop.main).sink { [weak self] in
+            let name = Player.shared.castsTo ?? Player.shared.online.playsOn
             self?.device.stringValue = name.map { "Playing on \($0)" } ?? ""
             self?.device.isHidden = name == nil
             self?.device.textColor = Theme.accentForWords

@@ -738,12 +738,17 @@ final class LyricsTab: InfoTab, NSTextViewDelegate {
         let add = ActionButton(title: "Import from File…", image: nil) { [weak self] in self?.importFile() }
         add.bezelStyle = .push
         add.isEnabled = sheet.canEdit
+        let find = ActionButton(title: "Find Online", image: nil) {}
+        find.bezelStyle = .push
+        find.isEnabled = sheet.canEdit && sheet.paths.count == 1 && !(sheet.texts["title"] ?? "").isEmpty && !(sheet.texts["artist"] ?? "").isEmpty
+        find.act { [weak self, unowned find] in self?.findOnline(find) }
         let hint = label("Lines may start with their time, such as [00:06.00].", 11, .regular, .secondaryLabelColor)
-        view.add(scroll, empty, add, hint)
+        view.add(scroll, empty, add, find, hint)
         activate(scroll.topAnchor.constraint(equalTo: view.topAnchor, constant: 12), scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
                  scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20), scroll.bottomAnchor.constraint(equalTo: add.topAnchor, constant: -10),
                  add.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), add.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
-                 hint.leadingAnchor.constraint(equalTo: add.trailingAnchor, constant: 10), hint.centerYAnchor.constraint(equalTo: add.centerYAnchor),
+                 find.leadingAnchor.constraint(equalTo: add.trailingAnchor, constant: 8), find.centerYAnchor.constraint(equalTo: add.centerYAnchor),
+                 hint.leadingAnchor.constraint(equalTo: find.trailingAnchor, constant: 10), hint.centerYAnchor.constraint(equalTo: add.centerYAnchor),
                  hint.trailingAnchor.constraint(lessThanOrEqualTo: scroll.trailingAnchor),
                  empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor), empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor))
         empty.isHidden = !text.string.isEmpty
@@ -759,6 +764,18 @@ final class LyricsTab: InfoTab, NSTextViewDelegate {
         guard text.shouldChangeText(in: NSRange(location: 0, length: (text.string as NSString).length), replacementString: words) else { return }
         text.string = words
         text.didChangeText()
+    }
+
+    /// They go in the field, and into the file once it is saved.
+    private func findOnline(_ button: NSButton) {
+        let song: JSON = ["path": sheet.paths[0], "title": sheet.texts["title"] ?? "", "artist": sheet.texts["artist"] ?? "", "album": sheet.texts["album"] ?? "", "seconds": Int(sheet.durationMs / 1000)]
+        button.isEnabled = false
+        Task {
+            var found: LyricsSheet?
+            for service in LyricsFinder.Service.allCases where found == nil { found = await LyricsFinder.shared.find(song, from: service) }
+            button.isEnabled = true
+            if let found { set(found.isTimed ? found.lrc : found.text) } else { Notices.show("No lyrics found", sheet.texts["title"] ?? "", symbol: "quote.bubble") }
+        }
     }
 
     private func importFile() {

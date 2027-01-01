@@ -160,13 +160,12 @@ final class OnlineListPage: HeroPage {
     override func openArtist(of song: Entry) { Self.openArtist(song.artist, item.provider) }
     override func openAlbum(of song: Entry) { if let path = song.paths.first { Online.openAlbum(of: path) } }
 
-    private static func path(_ track: OnlineTrack) -> String? { track.libraryPath ?? track.spotifyId.map { "spotify:track:" + $0 } ?? track.appleMusicId.map { "applemusic://song/" + $0 } }
-    private static func link(_ track: OnlineTrack) -> String? { path(track).flatMap { (try? Core.call("media.publicLink", ["path": $0])).flatMap(Core.object) as? String } }
+    private static func link(_ track: OnlineTrack) -> String? { track.path.flatMap { (try? Core.call("media.publicLink", ["path": $0])).flatMap(Core.object) as? String } }
 
     /// A song of the service, as a row of the library has it.
     private func entry(_ track: OnlineTrack, _ place: Int) -> Entry {
         Entry(title: track.title, album: track.album, artist: track.artist, genre: "", year: isAlbumPage ? item.year : 0, trackNumber: place + 1, trackCount: 0, createdMs: 0, modifiedMs: 0,
-              durationMs: track.duration, rating: nil, fileName: "", paths: [Self.path(track)].compactMap { $0 }, isVideo: track.isVideo, elsewhere: nil,
+              durationMs: track.duration, rating: nil, fileName: "", paths: [track.path].compactMap { $0 }, isVideo: track.isVideo, elsewhere: nil,
               artworkUrl: track.artworkUrl ?? item.artworkUrl, source: bit, inLibrary: nil, section: .songs)
     }
 
@@ -181,7 +180,9 @@ final class OnlineListPage: HeroPage {
 
     private struct Found: Decodable { var tracks: [OnlineTrack]; var problem: String? }
     private struct Playlist: Decodable { var name: String; var curator: String; var description: String; var artworkUrl: String? }
-    private struct More: Decodable { var service: [OnlineAlbum] }
+    private struct More: Decodable { var library: [Entry]; var service: [OnlineAlbum] }
+    private var credits: NSView?, films: [OnlineItem] = [], others = More(library: [], service: []), featured: [GridItem] = []
+    private var isInLibrary = false
 
     /// Changes in the library do not change what a service says, so it is asked once.
     override func reload() {
@@ -200,6 +201,7 @@ final class OnlineListPage: HeroPage {
             show(songs, empty: nil)
             wheel.stopAnimation(nil)
             hero.show(grid: isAlbumPage ? [] : songs)
+            Task { await readFeatured(songs) }
             Task { playable = await Player.shared.online.paths(of: tracks) }
             if isAlbumPage {
                 addVideo()
@@ -239,7 +241,7 @@ final class OnlineListPage: HeroPage {
     private func addMore(_ link: String) async {
         async let told = ServiceInfo.album(item.title, artist: item.subtitle, url: link)
         let catalog = Library.shared.current()
-        let others = await Streaming.shared.ask(More.self, "moreAlbums", ["title": item.title, "artist": item.subtitle, "url": link], with: .some(catalog))?.service ?? []
+        let others = await Streaming.shared.ask(More.self, "moreAlbums", ["title": item.title, "artist": item.subtitle, "url": link], with: .some(catalog)) ?? More(library: [], service: [])
         let page = await told
         if let text = page?.notes, let plain = ServiceInfo.plain(text) {
             notes = text
@@ -248,13 +250,48 @@ final class OnlineListPage: HeroPage {
         }
         let paths = [link] + tracks.compactMap { $0.appleMusicId.map { "applemusic://song/" + $0 } }
         let films = await Streaming.shared.ask([OnlineItem].self, "albumVideos", ["title": item.title, "artist": item.subtitle, "paths": paths]) ?? []
-        let credits = AlbumCredits(page?.credits?.lines ?? [], width: table.bounds.width)
-        footer([credits.isEmpty ? nil : credits, films.isEmpty ? nil : Shelf("Music videos", films.map { .online($0, in: films) }, .wide),
-                others.isEmpty ? nil : Shelf("More albums by this artist", others.map { album in
-                    var card = GridItem.online(OnlineItem(album))
-                    if album.year > 0 { card.subtitle = String(album.year) }
-                    return card
-                })].compactMap { $0 })
+        let lines = AlbumCredits(page?.credits?.lines ?? [], width: table.bounds.width)
+        (credits, self.films, self.others) = (lines.isEmpty ? nil : lines, films, others)
+        pile()
+    }
+
+    /// Who else is on it, in the library or not.
+    private func readFeatured(_ songs: [Entry]) async {
+        let item = item, isAlbum = isAlbumPage
+        let found = await Library.shared.ask { catalog -> [(String, Entry?)] in
+            let names = Array((isAlbum ? catalog.guests(on: songs, by: item.subtitle) : catalog.artists(in: songs)).prefix(24))
+            let known = Dictionary(catalog.people(names).map { ($0.title.lowercased(), $0) }) { first, _ in first }
+            return names.map { ($0, known[$0.lowercased()]) }
+        } ?? []
+        guard !found.isEmpty else { return }
+        featured = found.map { name, entry in
+            entry.map(GridItem.artist) ?? .online(OnlineItem(id: "", title: name, subtitle: "", artworkUrl: nil, externalUrl: nil, previewUrl: nil, duration: 0, trackCount: 0, year: 0,
+                                                             kind: .artist, provider: item.provider, album: ""))
+        }
+        pile()
+    }
+
+    /// Everything under the songs.
+    private func pile() {
+        var beside: [NSView] = []
+        let isOwn = others.service.isEmpty || isInLibrary && !others.library.isEmpty
+        if !others.service.isEmpty, !others.library.isEmpty {
+            let whose = NSSegmentedControl(labels: ["In Library", "Not in Library"], trackingMode: .selectOne, target: nil, action: nil)
+            whose.selectedSegment = isOwn ? 0 : 1
+            whose.act { [weak self, unowned whose] in
+                self?.isInLibrary = whose.selectedSegment == 0
+                self?.pile()
+            }
+            beside = [whose]
+        }
+        let albums: [GridItem] = isOwn ? others.library.map { .album($0, subtitle: $0.year > 0 ? String($0.year) : $0.artist) } : others.service.map { album in
+            var card = GridItem.online(OnlineItem(album))
+            if album.year > 0 { card.subtitle = String(album.year) }
+            return card
+        }
+        footer([credits, films.isEmpty ? nil : Shelf("Music videos", films.map { .online($0, in: films) }, .wide),
+                featured.isEmpty ? nil : Shelf("Featured artists", featured, .round),
+                albums.isEmpty ? nil : Shelf("More albums by this artist", albums, beside: beside)].compactMap { $0 })
         show(songs, empty: nil)
     }
 }

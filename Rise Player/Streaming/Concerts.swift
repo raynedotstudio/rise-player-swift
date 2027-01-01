@@ -66,6 +66,15 @@ enum ConcertPlace {
         return (try? Core.call("desktop.place.areaOf", ["latitude": city.latitude, "longitude": city.longitude])).flatMap(Core.object) as? String
     }
 
+    private static var hasLooked = false
+
+    /// Once the listener let macOS tell where they are, it is asked again each time the app is used, without a question.
+    static func look() async {
+        guard city == nil, near == nil, !hasLooked, [.authorizedAlways, .authorized].contains(CLLocationManager().authorizationStatus) else { return }
+        hasLooked = true
+        near = await Task.detached { (try? Core.call("desktop.place.here")).flatMap(Core.object) as? String }.value
+    }
+
     static func country() async -> String {
         if let city { return city.country }
         if let here = (try? Core.call("desktop.place.countryOfClock")).flatMap(Core.object) as? String { return here }
@@ -128,6 +137,7 @@ enum Concerts {
     }
 
     static func feed() async -> ExploreSource.Feed? {
+        await ConcertPlace.look()
         let city = ConcertPlace.city?.name
         let args: JSON = ["place": ConcertPlace.area ?? NSNull(), "city": city ?? NSNull(), "country": await ConcertPlace.country(), "titles": ExploreSource.titles]
         guard let page = await Streaming.shared.ask(Page.self, "concertsPage", args) else { return nil }
@@ -139,9 +149,18 @@ enum Concerts {
 
     /// Where an artist plays next, in the listener's country first.
     static func of(_ artist: OnlineArtist) async -> [UpcomingConcert] {
+        await ConcertPlace.look()
         let country = await ConcertPlace.country()
-        let found = await Streaming.shared.ask([UpcomingConcert].self, "artistConcerts", ["name": artist.name, "id": OnlineArtistPage.id(artist), "country": country]) ?? []
-        return await countryFirst(found)
+        var args: JSON = ["name": artist.name, "id": OnlineArtistPage.id(artist), "country": country]
+        async let all = Streaming.shared.ask([UpcomingConcert].self, "artistConcerts", args)
+        // The nearest come before the rest of the country's.
+        var near: [UpcomingConcert] = []
+        if let place = ConcertPlace.area {
+            args["place"] = place
+            near = await Streaming.shared.ask([UpcomingConcert].self, "artistNearbyConcerts", args) ?? []
+        }
+        let known = Set(near.map(\.id))
+        return near + (await countryFirst(await all ?? [])).filter { !known.contains($0.id) }
     }
 
     static func countryFirst(_ concerts: [UpcomingConcert]) async -> [UpcomingConcert] {
@@ -353,6 +372,16 @@ final class ConcertPage: OnlineHeroPage {
         guard let sellers = concert?.tickets, let first = sellers.first else { return }
         guard sellers.count > 1 else { return Self.browse(first.url) }
         NSMenu(sellers.map { seller in ActionItem(seller.name.isEmpty ? URL(string: seller.url)?.host ?? "Tickets" : seller.name) { Self.browse(seller.url) } }).drop(from: tickets)
+    }
+
+    /// Straight from a card, to the first shop that has them.
+    static func getTickets(_ item: OnlineItem) {
+        Task {
+            let found = item.externalUrl == nil ? nil : await Streaming.shared.ask(Concert.self, "concert", ["url": item.externalUrl!])
+            guard let found else { return Notices.show("Couldn’t look for tickets", OnlinePlayback.unreachable, symbol: "ticket") }
+            guard let shop = found.tickets.first else { return Notices.show("No tickets here", "Apple Music doesn’t have a ticket link for this concert.", symbol: "ticket") }
+            browse(shop.url)
+        }
     }
 
     /// The calendar file of the concert, which Calendar asks about before it adds anything.

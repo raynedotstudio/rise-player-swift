@@ -167,7 +167,7 @@ final class HubPanel: NSViewController, PanelHost {
         addChild(made)
         made.view.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(made.view, positioned: .above, relativeTo: shade)
-        let above = made.view.topAnchor.constraint(equalTo: holder.topAnchor, constant: insideTop?.constant ?? 12)
+        let above = made.view.topAnchor.constraint(equalTo: holder.topAnchor, constant: insideTop?.constant ?? 8)
         insideTop = above
         activate(above, made.view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -4),
                  made.view.leadingAnchor.constraint(equalTo: holder.leadingAnchor), made.view.trailingAnchor.constraint(equalTo: holder.trailingAnchor))
@@ -324,9 +324,10 @@ final class HubPanel: NSViewController, PanelHost {
         let foot = place.panelFoot.convert(place.panelFoot.bounds, to: area), safe = area.safeAreaInsets.top
         let meets = !fills && place.isPanelFootShown && foot.maxX + Self.gap > area.bounds.width - Self.gap - wanted
         set(end, fills ? 0 : -Self.gap)
-        set(top, fills ? 0 : safe + 4)
+        // Over what plays the toolbar has nothing at this end.
+        set(top, fills ? 0 : item == nil ? Self.gap : safe + 4)
         set(bottom, fills ? 0 : meets ? -(foot.maxY + Self.gap) : -Self.gap)
-        if let insideTop { set(insideTop, isColumn ? max(safe, 12) + 4 : 12) }
+        if let insideTop { set(insideTop, isColumn ? max(safe / 2 - 15, 10) : 8) }
         glass.cornerRadius = fills ? 0 : 18
         shade.corners = isColumn ? 0 : 18
         line.isHidden = !fills

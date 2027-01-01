@@ -70,7 +70,7 @@ extension Actions {
         return .brief(items)
     }
 
-    private static func goingItems(_ one: Entry) -> [NSMenuItem] {
+    static func goingItems(_ one: Entry) -> [NSMenuItem] {
         guard !one.isVideo, !one.isPerson else { return [] }
         var items: [NSMenuItem] = []
         if !one.album.isEmpty, !one.isAlbum { items.append(ActionItem("Go to Album", Icon.album) { openAlbum(of: one) }) }
@@ -83,7 +83,7 @@ extension Actions {
         return items
     }
 
-    private static func moreItems(_ entries: [Entry], _ arrange: [NSMenuItem]) -> [NSMenuItem] {
+    static func moreItems(_ entries: [Entry], _ arrange: [NSMenuItem] = []) -> [NSMenuItem] {
         let paths = entries.flatMap(\.paths)
         var items: [NSMenuItem] = []
         let files = paths.filter { Core.source(of: $0).actions & CanDo.showInFolder != 0 }
@@ -119,12 +119,15 @@ extension Actions {
         }
     }
 
-    private static func favouriteItems(_ entries: [Entry]) -> [NSMenuItem] {
+    static func favouriteItems(_ entries: [Entry]) -> [NSMenuItem] {
         let paths = entries.filter { !$0.isVideo }.flatMap(\.paths)
         guard !paths.isEmpty else { return [] }
         let known = Set(Playlists.favouritePaths().map { $0.lowercased() })
-        return [paths.allSatisfy { known.contains($0.lowercased()) }
-            ? ActionItem("Remove from Favourites", Icon.unfavourite) { favourite(paths, false) }
+        // Whichever of a song's copies was marked, the song is a favourite.
+        let copies = paths.count == 1 ? entries.first { !$0.isVideo }?.elsewhere ?? [] : []
+        let marked = (paths + copies).filter { known.contains($0.lowercased()) }
+        return [paths.allSatisfy { known.contains($0.lowercased()) } || paths.count == 1 && !marked.isEmpty
+            ? ActionItem("Remove from Favourites", Icon.unfavourite) { favourite(marked, false) }
             : ActionItem("Add to Favourites", Icon.favourite) { favourite(paths, true) }]
     }
 
@@ -132,11 +135,22 @@ extension Actions {
         let songs = entries.filter { !$0.isVideo }
         let paths = songs.flatMap(\.paths)
         guard !paths.isEmpty, songs.count <= 200, (try? Core.call("media.canSuggest", ["paths": paths])).flatMap(Core.object) as? Bool == true else { return [] }
-        let named = songs.flatMap { song in song.paths.map { ["path": $0, "title": song.title, "artist": song.artist] } }
+        // An album or an artist stands for its songs, each of which has its own name.
+        let named = songs.flatMap { song in
+            song.paths.count == 1 && !song.isAlbum && !song.isPerson ? [["path": song.paths[0], "title": song.title, "artist": song.artist]]
+                : (Library.shared.recent()?.rows(for: song.paths) ?? []).map { ["path": $0.paths.first ?? "", "title": $0.title, "artist": $0.artist] }
+        }
+        return suggestItems(named: named, songs.count == 1 ? songs[0].title : Format.count(songs.count, "item"))
+    }
+
+    /// For songs by their path, title and artist.
+    static func suggestItems(named: [[String: String]], _ title: String) -> [NSMenuItem] {
+        guard !named.isEmpty else { return [] }
         let said = Settings.shared.call("suggestions.saidOf", ["songs": named]) as? String
-        return [("Suggest Less", "less"), ("Never Suggest", "never")].map { title, value in
-            ActionItem(title, on: said == value) {
+        return [("Suggest Less", "less", "“\(title)” will be suggested less"), ("Never Suggest", "never", "“\(title)” won’t be suggested")].map { name, value, words in
+            ActionItem(name, on: said == value) {
                 _ = Settings.shared.call("suggestions.set", ["songs": named, "suggest": said == value ? "normally" : value])
+                Notices.show(said == value ? "“\(title)” can be suggested again" : words, "", symbol: "sparkles")
             }
         }
     }
@@ -152,7 +166,7 @@ extension Actions {
 
     // MARK: Sharing
 
-    private static func shareItems(_ entries: [Entry]) -> [NSMenuItem] {
+    static func shareItems(_ entries: [Entry]) -> [NSMenuItem] {
         let paths = entries.flatMap(\.paths)
         let links = paths.prefix(20).compactMap { (try? Core.call("media.publicLink", ["path": $0])).flatMap(Core.object) as? String }.compactMap(URL.init)
         let files = paths.filter { !$0.contains("://") }.map { URL(fileURLWithPath: $0) }
@@ -275,12 +289,19 @@ extension Actions {
 
     // MARK: Going there
 
+    /// A page is opened in the window, which the pop-out player may have put away.
+    private static func leavePopOut() { if PopOut.shared.isShown { PopOut.shared.giveBack() } }
+
     static func openAlbum(of song: Entry) {
         guard let path = song.paths.first else { return }
         Task {
             let album = await Library.shared.ask { $0.album(of: path, title: song.album, artist: song.artist) }
             if let album, let album {
+                leavePopOut()
                 RootViewController.current?.go(.album(album))
+            } else if Streaming.isOn, let link = ([path] + (song.elsewhere ?? [])).first(where: { Service(path: $0) != nil }) {
+                leavePopOut()
+                Online.openAlbum(of: link)
             } else {
                 Notices.show("This album isn’t in your library", song.album, symbol: "square.stack")
             }
@@ -291,6 +312,7 @@ extension Actions {
         Task {
             // However the song writes the name, the page is that of the artist in the library.
             let known = await Library.shared.ask { $0.person(name)?.title } ?? nil
+            leavePopOut()
             RootViewController.current?.go(.artist(known ?? name))
         }
     }
@@ -322,12 +344,19 @@ extension Actions {
 
     static func importPlaylist() {
         panel("Import", folders: false, files: true, types: ["m3u", "m3u8", "pls", "xspf", "wpl", "zpl"].compactMap { UTType(filenameExtension: $0) }) { urls in
-            for url in urls { trying("Couldn’t import the playlist") { try Playlists.importFile(url.path) } }
+            for url in urls {
+                let before = Playlists.all().count
+                trying("Couldn’t import the playlist") {
+                    try Playlists.importFile(url.path)
+                    if Playlists.all().count == before { Notices.show("Nothing was imported", "“\(url.lastPathComponent)” has nothing to play, or is one of your playlists already.", symbol: "music.note.list") }
+                }
+            }
         }
     }
 
     static func menu(for playlist: Playlist, in place: MenuPlace = .list) -> NSMenu {
         let paths = Playlists.entries(playlist)
+        let files = paths.filter { !$0.contains("://") }.map { URL(fileURLWithPath: $0) }
         let has = !paths.isEmpty, isOwn = !Playlists.isFavourites(playlist)
         var items: [NSMenuItem] = place == .page ? [] : [
             ActionItem("Play", Icon.play) { Player.shared.play(paths) }.enabled(has),
@@ -336,7 +365,7 @@ extension Actions {
         items.append(ActionItem("Play Next", Icon.playNext) { Player.shared.enqueue(paths, next: true) }.enabled(has))
         if place != .page { items.append(submenu("Add To", Icon.addTo, addToMenu(paths, name: playlist.name)).enabled(has)) }
         items.append(.separator())
-        if isOwn { items.append(ActionItem("Edit Details…", Icon.edit) { RootViewController.current?.presentAsSheet(PlaylistSheet(editing: playlist)) }) }
+        items.append(ActionItem("Edit Details…", Icon.edit) { RootViewController.current?.presentAsSheet(PlaylistSheet(editing: playlist)) })
         let choose = ActionItem("Choose Cover…", Icon.picture) {
             panel("Choose", folders: false, files: true, types: [.image], many: false) { urls in
                 trying("Couldn’t change the cover") { try Playlists.setCover(playlist, urls.first?.path) }
@@ -346,9 +375,10 @@ extension Actions {
             choose, ActionItem("Remove Cover", Icon.remove) { trying("Couldn’t change the cover") { try Playlists.setCover(playlist, nil) } },
         ]), .separator(), submenu("Share", Icon.share, [
             shareItem([URL(fileURLWithPath: playlist.filePath)]),
+            submenu("Share Songs", Icon.share, files.isEmpty || files.count > 200 ? [] : [shareItem(files)]).enabled(!files.isEmpty && files.count <= 200),
             ActionItem("Copy Info", Icon.copy) {
                 let songs = Library.shared.recent()?.rows(for: paths) ?? []
-                copy(([playlist.name] + songs.map { info([$0]) }).joined(separator: "\n"))
+                copy(([playlist.name] + [playlist.description ?? ""].filter { !$0.isEmpty } + songs.map { info([$0]) }).joined(separator: "\n"))
             },
             ActionItem("Export…", Icon.export) {
                 save(playlist.name.replacingOccurrences(of: "/", with: "-") + ".m3u8") { path in trying("Couldn’t export the playlist") { try Playlists.export(playlist, to: path) } }

@@ -4,6 +4,8 @@ import Foundation
 @MainActor
 enum SmartQueue {
     static let key = "Player.Stream.SmartQueue"
+    /// The songs it brought, which the queue marks.
+    private(set) static var added: Set<String> = []
     static var isOn: Bool { Settings.shared.bool(key) }
 
     static func toggle() {
@@ -27,6 +29,7 @@ enum SmartQueue {
             let found = await Streaming.shared.ask([String].self, "moreSongs", ["playing": playing, "queued": OnlinePlayback.json(named), "taste": taste, "isOnline": isOnline],
                                                    with: .some(catalog)) ?? []
             guard player.queue.endExtending(), !found.isEmpty, isOn else { return }
+            added.formUnion(found)
             player.append(found)
             Notices.show("Smart queue", "Added \(Format.count(found.count, "similar song")).", symbol: "sparkles")
         }

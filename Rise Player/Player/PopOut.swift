@@ -25,10 +25,13 @@ final class PopOut: NSObject, NSWindowDelegate {
             self?.fit()
         }.store(in: &follow)
         NotificationCenter.default.publisher(for: .settingChanged).receive(on: RunLoop.main).sink { [weak self] note in
-            guard let self, let panel, let key = note.object as? String, key.hasPrefix("PopOut.") || key == "Look.PopOutTint" else { return }
+            guard let self, let key = note.object as? String, key.hasPrefix("PopOut.") || key == "Look.PopOutTint" else { return }
+            // The size that is chosen counts for more than the one it was dragged to before.
+            if key == "PopOut.Size", Settings.shared.int("PopOut.Width") > 0 { Settings.shared.set("PopOut.Width", Int(usual)) }
+            guard let panel else { return }
             switch key {
             case "PopOut.OnTop": panel.level = level
-            case "PopOut.Size": width = usual; fit()
+            case "PopOut.Size": narrow = nil; width = usual; fit()
             case "PopOut.Place": if Settings.shared.string(key) != "Last" { place() }
             case "PopOut.X", "PopOut.Y", "PopOut.Width": break
             default: face?.dress()
@@ -44,7 +47,7 @@ final class PopOut: NSObject, NSWindowDelegate {
     // MARK: Its size
 
     private var width: CGFloat = 360
-    private var usual: CGFloat { ["Small": 300, "Large": 460][Settings.shared.string("PopOut.Size")] ?? 360 }
+    private var usual: CGFloat { ["Small": 220, "Large": 460][Settings.shared.string("PopOut.Size")] ?? 360 }
     private var level: NSWindow.Level { Settings.shared.bool("PopOut.OnTop") ? .floating : .normal }
     private var isVideo: Bool { Player.shared.now?.isVideo ?? false }
     /// How wide what it shows is for its height.
@@ -52,8 +55,14 @@ final class PopOut: NSObject, NSWindowDelegate {
     /// A tall video is narrower, or it would take the whole height of the screen.
     private var narrowing: CGFloat { min(1, aspect).squareRoot() }
 
+    /// How narrow it gets. The queue and the lyrics need some room, and a flat video has to stay high enough for a button.
+    private var least: CGFloat { max(144, 96 * aspect, drawer == nil ? 0 : Self.leastOpen) }
+    private static let leastOpen: CGFloat = 330, most: CGFloat = 900
+    /// How wide it was before something opened under it that needed more.
+    private var narrow: CGFloat?
+
     private func size(_ width: CGFloat) -> NSSize {
-        let across = (width * narrowing).rounded()
+        let across = min(max(width * narrowing, least), Self.most).rounded()
         return NSSize(width: across, height: (across / aspect).rounded() + (face?.drawerHeight ?? 0))
     }
 
@@ -110,10 +119,10 @@ final class PopOut: NSObject, NSWindowDelegate {
     private static func room(_ panel: NSPanel) -> NSRect { panel.screen?.visibleFrame ?? NSRect(x: -1e5, y: -1e5, width: 2e5, height: 2e5) }
 
     /// Keeps the corner it is nearest to where it is.
-    func fit(animated: Bool = true) {
-        guard let panel, !panel.inLiveResize else { return }
+    func fit(animated: Bool = true, then: @escaping () -> Void = {}) {
+        guard let panel, !panel.inLiveResize else { return then() }
         let size = size(width), old = goal ?? panel.frame, room = Self.room(panel)
-        guard size != old.size else { return }
+        guard size != old.size else { return then() }
         // What was coming or going under the picture is done with then, or that would keep its old height.
         face?.settle()
         var frame = NSRect(origin: NSPoint(x: old.minX, y: old.maxY - size.height), size: size)
@@ -121,7 +130,7 @@ final class PopOut: NSObject, NSWindowDelegate {
         if old.midY < room.midY { frame.origin.y = old.minY }
         frame.origin.x = min(max(frame.minX, room.minX), max(room.maxX - frame.width, room.minX))
         frame.origin.y = min(max(frame.minY, room.minY), max(room.maxY - frame.height, room.minY))
-        move(panel, to: frame, animated: animated)
+        move(panel, to: frame, animated: animated, then: then)
     }
 
     // MARK: The main window, which it stands in for
@@ -172,11 +181,12 @@ final class PopOut: NSObject, NSWindowDelegate {
         root?.hidePlayer(animated: false)
         width = usual
         video = Player.shared.videoSize
-        // The size it was left at, as long as that is near the one that is chosen.
+        narrow = nil
+        // The size it was left at.
         let last = CGFloat(settings.int("PopOut.Width"))
-        if last > 0 { width = min(max(last, usual * 0.85), usual * 1.25) }
+        if last > 0 { width = last }
 
-        let panel = PopOutPanel(contentRect: NSRect(origin: .zero, size: size(width)), styleMask: [.borderless, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = PopOutPanel(contentRect: NSRect(origin: .zero, size: size(width)), styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
         let face = PopOutFace()
         self.panel = panel
         self.face = face
@@ -185,10 +195,16 @@ final class PopOut: NSObject, NSWindowDelegate {
         panel.level = level
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
+        panel.backgroundColor = .black
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
         panel.contentView = face
+        panel.toolbar = face.bar.toolbar
+        panel.toolbarStyle = .unifiedCompact
+        for button in [NSWindow.ButtonType.miniaturizeButton, .zoomButton] { panel.standardWindowButton(button)?.isHidden = true }
+        panel.standardWindowButton(.closeButton)?.toolTip = "Close pop-out player"
+        // The toolbar makes a window higher.
+        panel.setFrame(NSRect(origin: .zero, size: size(width)), display: false)
         panel.delegate = self
         Player.shared.screen?.show(isVideo)
         place(cover)
@@ -290,7 +306,15 @@ final class PopOut: NSObject, NSWindowDelegate {
     }
 
     func toggle(_ what: NowPlayingViewController.Panel) {
-        face?.toggle(what)
+        guard let face, let panel else { return }
+        guard face.open == nil, what.applies, (goal ?? panel.frame).width < Self.leastOpen else { return face.toggle(what) }
+        let before = width
+        width = Self.leastOpen / narrowing
+        fit { [weak self] in
+            guard let self, self.face === face, face.open == nil else { return }
+            face.toggle(what)
+            narrow = before
+        }
     }
 
     /// The picture stays where it is, and what opens is under it, or it moves up to make room near the end of the screen.
@@ -311,7 +335,13 @@ final class PopOut: NSObject, NSWindowDelegate {
             frame.origin.y -= min(raised, max(frame.minY - room.minY, 0))
             raised = 0
         }
-        move(panel, to: frame, animated: true, then: then)
+        move(panel, to: frame, animated: true) { [weak self] in
+            then()
+            guard let self, height < 0, drawer == nil, let narrow else { return }
+            self.narrow = nil
+            width = narrow
+            fit()
+        }
     }
 
     private var raised: CGFloat = 0
@@ -323,17 +353,28 @@ final class PopOut: NSObject, NSWindowDelegate {
         settings.set("PopOut.X", Int(frame.minX))
         // Without what is open under it, as it opens the next time.
         settings.set("PopOut.Y", Int(frame.minY + (face?.drawerHeight ?? 0) - raised))
-        settings.set("PopOut.Width", Int(width))
+        settings.set("PopOut.Width", Int(narrow ?? width))
     }
 
     // MARK: NSWindowDelegate
 
     func windowWillResize(_ sender: NSWindow, to size: NSSize) -> NSSize {
-        width = min(max(size.width / narrowing, usual * 0.85), usual * 1.25)
+        // The lower edge changes only the height.
+        let across = size.width != sender.frame.width ? size.width : (size.height - (face?.drawerHeight ?? 0)) * aspect
+        width = min(max(across, least), Self.most) / narrowing
+        narrow = nil
         return self.size(width)
     }
 
     func windowWillStartLiveResize(_ notification: Notification) { held() }
+    /// The titlebar moves it too.
+    func windowWillMove(_ notification: Notification) { held() }
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool { false }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        dismiss()
+        return false
+    }
 
     func windowDidEndLiveResize(_ notification: Notification) {
         remember()
@@ -344,6 +385,10 @@ final class PopOut: NSObject, NSWindowDelegate {
 final class PopOutPanel: NSPanel {
     /// The queue and the lyrics can be worked with, which needs the keyboard.
     override var canBecomeKey: Bool { true }
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
+
+    /// The titlebar with all that is on it, which comes and goes with the other controls.
+    var top: NSView? { standardWindowButton(.closeButton)?.superview?.superview }
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
@@ -355,6 +400,52 @@ final class PopOutPanel: NSPanel {
         case 126: Player.shared.nudgeVolume(up: true)
         default: super.keyDown(with: event)
         }
+    }
+}
+
+/// What the small player has in its toolbar: back to the whole window at the left, and what can be opened at the right.
+@MainActor
+final class PopOutBar: NSObject, NSToolbarDelegate {
+    let toolbar = NSToolbar(identifier: "PopOut")
+    private let back = ToolItem("Return to Full Window", "pip.exit", help: "Return to full window") { PopOut.shared.giveBack() }
+    private let lyrics = ToolItem("Lyrics", "quote.bubble") { PopOut.shared.toggle(.lyrics) }
+    private let queue = ToolItem("Queue", "list.bullet") { PopOut.shared.toggle(.queue) }
+    private let more: ToolMenu
+    private var items: [NSToolbarItem] { [back, lyrics, queue, more] }
+
+    init(more items: @escaping () -> [NSMenuItem]) {
+        more = ToolMenu("More", "ellipsis", items)
+        super.init()
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        // The system draws them faintly while another app is in front, which is most of the time here, unless they have a colour.
+        for item in self.items { item.image = item.image?.withSymbolConfiguration(.init(paletteColors: [.white])) }
+    }
+
+    /// What there is no room for is in the menu.
+    func fit(_ width: CGFloat, lyrics wantsLyrics: Bool, queue wantsQueue: Bool) {
+        func set(_ item: NSToolbarItem, _ isHidden: Bool) { if item.isHidden != isHidden { item.isHidden = isHidden } }
+        set(back, width < 170)
+        set(lyrics, !wantsLyrics || width < 250)
+        set(queue, !wantsQueue || width < 250)
+    }
+
+    func show(_ open: NowPlayingViewController.Panel?) {
+        for (item, panel, name) in [(lyrics, .lyrics, "lyrics"), (queue, .queue, "queue")] as [(ToolItem, NowPlayingViewController.Panel, String)] {
+            item.toolTip = Shortcuts.tip((open == panel ? "Hide " : "Show ") + name, name)
+            if #available(macOS 26.0, *) { item.style = open == panel ? .prominent : .plain }
+        }
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [back.itemIdentifier, .flexibleSpace, lyrics.itemIdentifier, queue.itemIdentifier, more.itemIdentifier]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        items.first { $0.itemIdentifier == id }
     }
 }
 
@@ -375,9 +466,9 @@ final class PopOutFace: NSView {
     private let times = Times()
     private let buttons = stack(.horizontal, 8, [])
     private var line: NSStackView!
-    private let corner = stack(.horizontal, 2, [])
+    private(set) lazy var bar = PopOutBar { [weak self] in self?.choices() ?? [] }
     private let drawer = FillView()
-    private var lyrics: IconButton!, queue: IconButton!, shuffle: IconButton!, repeats: IconButton!, next: IconButton!
+    private var play: IconButton!, shuffle: IconButton!, repeats: IconButton!, next: IconButton!
     private var side: [NSView] = []
     private var shape: [NSLayoutConstraint] = []
     /// The picture has all but the drawer, and keeps its height while that comes and goes.
@@ -397,12 +488,7 @@ final class PopOutFace: NSView {
         super.init(frame: .zero)
         cover.pictureSize = .large
         wantsLayer = true
-        layer?.cornerRadius = 16
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
         layer?.backgroundColor = .black
-        layer?.borderWidth = 0.5
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
         let help = { (key: String) in "\(Settings.shared.int(key)) seconds" }
         let hold = { (sign: Int) in { Player.shared.move(by: sign * Settings.shared.int("Player.Seek.HoldSeconds")) } }
         shuffle = IconButton("shuffle", "Shuffle", side: 30, points: 13) { Player.shared.toggleShuffle() }
@@ -413,17 +499,13 @@ final class PopOutFace: NSView {
         let on = IconButton(TransportRow.arrow("goforward", "Player.Seek.ForwardSeconds"), "Forward " + help("Player.Seek.ForwardSeconds"), side: 34, points: 16) { Player.shared.skip(forward: true) }
         side = [back, previous, next, on]
         for (button, command) in [(shuffle, "shuffle"), (repeats, "repeat"), (next, "next"), (previous, "previous"), (back, "skipBack"), (on, "skipForward")] as [(IconButton?, String)] { button?.command = command }
-        for view in [shuffle!, back, previous, PlayButton(side: 54), next!, on, repeats!] as [NSView] { buttons.addArrangedSubview(view) }
+        play = IconButton("play.fill", "Play", side: 56, points: 22) { Player.shared.togglePause() }
+        play.command = "playPause"
+        for button in [shuffle!, back, previous, play!, next!, on, repeats!] {
+            button.overPicture()
+            buttons.addArrangedSubview(button)
+        }
         buttons.detachesHiddenViews = true
-        lyrics = IconButton("quote.bubble", "Lyrics", side: 30, points: 14) { [weak self] in self?.toggle(.lyrics) }
-        queue = IconButton("list.bullet", "Queue", side: 30, points: 14) { [weak self] in self?.toggle(.queue) }
-        let more = IconButton("ellipsis", "More", side: 30, points: 14) {}
-        more.target = self
-        more.action = #selector(showMore)
-        for view in [lyrics!, queue!, more] { corner.addArrangedSubview(view) }
-        let shut = IconButton("xmark", "Close pop-out player", side: 30, points: 13) { PopOut.shared.dismiss() }
-        let whole = IconButton("pip.exit", "Return to full window", side: 30, points: 14) { PopOut.shared.giveBack() }
-        let left = stack(.horizontal, 2, [shut, whole])
         line = times.line(seek, spacing: 6)
 
         // It is always over a picture, so everything on it is as in the dark.
@@ -431,7 +513,7 @@ final class PopOutFace: NSView {
         cover.corners = 0
         add(drawer, stage)
         stage.add(cover, video, subtitles, over)
-        over.add(shade, dark, words, line, buttons, left, corner)
+        over.add(shade, dark, words, line, buttons)
         for view in [cover, video, over] as [NSView] { view.fill(stage) }
         for view in [shade, dark] as [NSView] { view.fill(over) }
         drawer.isHidden = true
@@ -442,9 +524,7 @@ final class PopOutFace: NSView {
                  stageEnd, drawer.topAnchor.constraint(equalTo: stage.bottomAnchor), drawer.leadingAnchor.constraint(equalTo: leadingAnchor), drawer.trailingAnchor.constraint(equalTo: trailingAnchor),
                  drawer.heightAnchor.constraint(equalToConstant: Self.usualDrawer),
                  subtitles.bottom, subtitles.centerXAnchor.constraint(equalTo: stage.centerXAnchor), subtitles.widthAnchor.constraint(lessThanOrEqualTo: stage.widthAnchor, multiplier: 0.92),
-                 left.topAnchor.constraint(equalTo: over.topAnchor, constant: 8), left.leadingAnchor.constraint(equalTo: over.leadingAnchor, constant: 8),
-                 corner.topAnchor.constraint(equalTo: left.topAnchor), corner.trailingAnchor.constraint(equalTo: over.trailingAnchor, constant: -8),
-                 buttons.centerXAnchor.constraint(equalTo: over.centerXAnchor), buttons.centerYAnchor.constraint(equalTo: over.centerYAnchor), buttons.heightAnchor.constraint(equalToConstant: 54),
+                 buttons.centerXAnchor.constraint(equalTo: over.centerXAnchor), buttons.centerYAnchor.constraint(equalTo: over.centerYAnchor),
                  line.leadingAnchor.constraint(equalTo: over.leadingAnchor, constant: 14), line.trailingAnchor.constraint(equalTo: over.trailingAnchor, constant: -14), line.bottomAnchor.constraint(equalTo: over.bottomAnchor, constant: -8),
                  words.leadingAnchor.constraint(equalTo: over.leadingAnchor, constant: 16), words.trailingAnchor.constraint(lessThanOrEqualTo: over.trailingAnchor, constant: -16))
         shape = [words.bottomAnchor.constraint(equalTo: line.topAnchor, constant: -4), words.bottomAnchor.constraint(equalTo: over.bottomAnchor, constant: -14)]
@@ -460,7 +540,10 @@ final class PopOutFace: NSView {
         player.$subtitles.receive(on: RunLoop.main).sink { [weak self] in self?.subtitles.show($0) }.store(in: &follow)
         player.$queueVersion.receive(on: RunLoop.main).sink { [weak self] _ in self?.showQueue() }.store(in: &follow)
         player.$accent.receive(on: RunLoop.main).sink { [weak self] _ in self?.tint() }.store(in: &follow)
-        player.$isPlaying.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in self?.showControls() }.store(in: &follow)
+        player.$isPlaying.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] isPlaying in
+            self?.play.set(isPlaying ? "pause.fill" : "play.fill", isPlaying ? "Pause" : "Play")
+            self?.showControls()
+        }.store(in: &follow)
     }
 
     private var shown: String?
@@ -488,12 +571,6 @@ final class PopOutFace: NSView {
         side.forEach { $0.isHidden = !wants("SkipButtons") }
         shuffle.isHidden = !wants("Shuffle")
         repeats.isHidden = !wants("Repeat")
-        lyrics.isHidden = !wants("Lyrics") || player.now?.isVideo == true
-        queue.isHidden = !wants("Queue")
-        line.isHidden = !wants("SeekBar")
-        shape[0].isActive = false
-        shape[1].isActive = false
-        shape[wants("SeekBar") ? 0 : 1].isActive = true
         let level: CGFloat = settings.string("PopOut.Shade") == "Light" ? 0.6 : 1
         shade.colours = [.black.withAlphaComponent(0.6 * level), .black.withAlphaComponent(0.3 * level), .black.withAlphaComponent(0.8 * level)]
         dark.colour = settings.string("PopOut.Shade") == "Dark" ? .black.withAlphaComponent(0.4) : nil
@@ -511,10 +588,7 @@ final class PopOutFace: NSView {
         repeats.set(queue.repeats == .one ? "repeat.1" : "repeat", ["Repeat off", "Repeat all", "Repeat one"][Int(queue.repeats.rawValue)])
         repeats.hint = PlaybackMenus.repeatHint
         next.isEnabled = player.hasNext
-        self.queue.isOn = open == .queue
-        lyrics.isOn = open == .lyrics
-        self.queue.hint = open == .queue ? "Hide queue" : "Show queue"
-        lyrics.hint = open == .lyrics ? "Hide lyrics" : "Show lyrics"
+        bar.show(open)
     }
 
     private func tint() { drawer.colour = Theme.page(player.accent, dark: Theme.isDark(self), setting: "Look.PopOutTint") ?? .windowBackgroundColor }
@@ -531,20 +605,37 @@ final class PopOutFace: NSView {
         let settings = Settings.shared, size = stage.bounds.size
         guard size.width > 0 else { return }
         func set(_ view: NSView, _ isHidden: Bool) { if view.isHidden != isHidden { view.isHidden = isHidden } }
-        set(words, !settings.bool("PopOut.TrackText") || size.height < 190)
-        let skips = settings.bool("PopOut.SkipButtons")
-        var free = size.width - 24 - 54 - (skips ? 2 * 44 : 0)
-        for (view, wanted) in [(shuffle!, settings.bool("PopOut.Shuffle")), (repeats!, settings.bool("PopOut.Repeat"))] as [(NSView, Bool)] {
-            let fits = wanted && free >= 38
-            if fits { free -= 38 }
-            set(view, !fits)
-        }
-        for view in [side[0], side[3]] { set(view, !skips || free < 84) }
-    }
+        let across = size.width, high = size.height, isSmall = min(across, high) < 240, isTiny = min(across, high) < 170
+        let main: CGFloat = isTiny ? 40 : isSmall ? 46 : 56, side: CGFloat = isTiny ? 30 : isSmall ? 34 : 38, gap: CGFloat = isSmall ? 6 : 8
+        play.resize(main, points: isTiny ? 15 : isSmall ? 18 : 22)
+        for button in [shuffle!, repeats!] + self.side.compactMap({ $0 as? IconButton }) { button.resize(side, points: isTiny ? 11 : isSmall ? 13 : 15) }
+        buttons.spacing = gap
 
-    @objc private func showMore(_ sender: NSView) {
-        guard let event = NSApp.currentEvent, let menu = menu(for: event) else { return }
-        menu.drop(from: sender)
+        let hasLine = settings.bool("PopOut.SeekBar") && high >= 150 && across >= 170
+        set(line, !hasLine)
+        if !shape[hasLine ? 0 : 1].isActive {
+            shape[hasLine ? 1 : 0].isActive = false
+            shape[hasLine ? 0 : 1].isActive = true
+        }
+        let hasTimes = settings.bool("Player.TimeOnSeekBar") && across >= 260
+        set(times.elapsed, !hasTimes)
+        set(times.total, !hasTimes)
+        set(words, !settings.bool("PopOut.TrackText") || high < 200)
+        bar.fit(across, lyrics: settings.bool("PopOut.Lyrics") && player.now?.isVideo != true, queue: settings.bool("PopOut.Queue"))
+
+        var free = across - 20 - main
+        /// Two at a time, or one.
+        func take(_ many: CGFloat, _ wanted: Bool) -> Bool {
+            guard wanted, free >= many * (side + gap) else { return false }
+            free -= many * (side + gap)
+            return true
+        }
+        let skips = take(2, settings.bool("PopOut.SkipButtons"))
+        for view in [self.side[1], self.side[2]] { set(view, !skips) }
+        set(shuffle, !take(1, settings.bool("PopOut.Shuffle")))
+        set(repeats, !take(1, settings.bool("PopOut.Repeat")))
+        let jumps = take(2, skips)
+        for view in [self.side[0], self.side[3]] { set(view, !jumps) }
     }
 
     // MARK: Controls that hide
@@ -560,7 +651,15 @@ final class PopOutFace: NSView {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Motion.isOn ? 0.2 : 0
             over.animator().alphaValue = shown ? 1 : 0
+            (window as? PopOutPanel)?.top?.animator().alphaValue = shown ? 1 : 0
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // It lies over the picture too.
+        (window as? PopOutPanel)?.top?.appearance = over.appearance
+        showControls()
     }
 
     override func mouseEntered(with event: NSEvent) { isPointed = true; showControls() }
@@ -582,14 +681,23 @@ final class PopOutFace: NSView {
 
     override func scrollWheel(with event: NSEvent) { Wheel.turned(event) }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
+    override func menu(for event: NSEvent) -> NSMenu? { .brief(choices()) }
+
+    /// Also what a small one has no room for.
+    private func choices() -> [NSMenuItem] {
         let settings = Settings.shared
         let choices = { (title: String, key: String, all: [(String, String)]) in submenu(title, nil, all.map { name, value in PlaybackMenus.choice(name, key, value) }) }
-        return .brief([ActionItem("Return to Full Window", "pip.exit") { PopOut.shared.giveBack() }, .separator(),
+        let panels = [(.queue, "Queue", "list.bullet"), (.lyrics, "Lyrics", "quote.bubble")] as [(NowPlayingViewController.Panel, String, String)]
+        // The same as in the window, without what this menu has itself.
+        let all = PlaybackMenus.short(), song = all.items.filter { $0.title != "Lyrics" }
+        all.removeAllItems()
+        let hidden: [NSMenuItem] = side[1].isHidden ? [ActionItem("Next", "forward.fill") { Player.shared.next() }.enabled(player.hasNext), ActionItem("Previous", "backward.fill") { Player.shared.previous() }, .separator()] : []
+        return hidden + panels.filter(\.0.applies).map { panel, name, picture in ActionItem(name, picture, on: open == panel) { PopOut.shared.toggle(panel) } } + [
+                       .separator(), ActionItem("Return to Full Window", "pip.exit") { PopOut.shared.giveBack() }, .separator(),
                        choices("Size", "PopOut.Size", [("Small", "Small"), ("Medium", "Medium"), ("Large", "Large")]),
                        ActionItem("Always on Top", on: settings.bool("PopOut.OnTop")) { settings.set("PopOut.OnTop", !settings.bool("PopOut.OnTop")) },
                        ActionItem("Keep Controls Visible", on: settings.bool("PopOut.KeepControls")) { settings.set("PopOut.KeepControls", !settings.bool("PopOut.KeepControls")) },
-                       .separator()] + (open == .lyrics ? [PlaybackMenus.lyrics(shows: false), .separator()] : []) + [ActionItem("Close Pop-Out Player", "xmark") { PopOut.shared.dismiss() }])
+                       .separator()] + song + [.separator()] + (open == .lyrics ? [PlaybackMenus.lyrics(shows: false), .separator()] : []) + [ActionItem("Close Pop-Out Player", "xmark") { PopOut.shared.dismiss() }]
     }
 
     // MARK: The drawer
