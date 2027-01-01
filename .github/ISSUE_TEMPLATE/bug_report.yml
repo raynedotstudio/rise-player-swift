@@ -1,0 +1,60 @@
+name: Bug report
+description: Something in Rise Player for Mac isn’t working.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: checkboxes
+    id: search
+    attributes:
+      label: Before you start
+      options:
+        - label: I’ve searched for an existing issue and couldn’t find one.
+          required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Tell us what went wrong, and what you expected instead. Screenshots and videos help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can we make it happen? Please check that it still happens after you restart Rise Player.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Rise Player does this affect?
+      options:
+        - Installing or updating
+        - Library
+        - Playback
+        - Streaming
+        - Discs and devices
+        - Settings
+        - Extensions
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Version details
+      description: Go to **Settings > About** and select **Copy version details**, then paste them here. If you can’t, type your versions of Rise Player and macOS.
+      placeholder: |
+        Rise Player 27.1 Experimental 1 (27.1.101), Apple silicon, macOS Version 15.5 (Build 24F74)
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: If Rise Player crashed, you can attach the crash report here. Remove anything private first, like your name in a file path.

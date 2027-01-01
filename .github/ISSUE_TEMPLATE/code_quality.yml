@@ -1,0 +1,35 @@
+name: Code quality
+description: Suggest a way to make the code of Rise Player for Mac easier to work on.
+title: "Code quality: "
+body:
+  - type: checkboxes
+    id: search
+    attributes:
+      label: Before you start
+      options:
+        - label: I’ve searched for an existing issue and couldn’t find one.
+          required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What could be better?
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Which code is it?
+      description: List the files or areas. Links to lines on GitHub are helpful.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: How would you change it?
+      description: Tell us what you’d do, and what it would improve.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?

@@ -61,6 +61,9 @@ struct GridSection {
 class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewPrefetching {
     let grid = CardGrid()
     private(set) var sections: [GridSection] = []
+    /// What the grid was last told of, which is not what the page has while covers are shown, or until the grid is read again. The system
+    /// asks for a layout at any time, as when the header becomes smaller, and ends the app when its sections are not those it counted.
+    private var laid: [GridSection] = []
     private var header = NSView()
     private var headerHeight: CGFloat = 0
     private(set) var flow: FlowView?
@@ -103,8 +106,8 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
     }
 
     private func item(at path: IndexPath) -> GridItem? {
-        guard sections.indices.contains(path.section), sections[path.section].items.indices.contains(path.item) else { return nil }
-        return sections[path.section].items[path.item]
+        guard laid.indices.contains(path.section), laid[path.section].items.indices.contains(path.item) else { return nil }
+        return laid[path.section].items[path.item]
     }
 
     // MARK: Layout
@@ -116,8 +119,9 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
                 layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(headerHeight)), elementKind: "page", alignment: .top)]
         }
         return NSCollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
-            guard let self, self.sections.indices.contains(index) else { return nil }
-            let made = Self.layout(self.sections[index], environment.container.effectiveContentSize.width - 48 - self.sides.left - self.sides.right)
+            // Never without one, which the system takes for a mistake that it can't go on after.
+            guard let self, self.laid.indices.contains(index) else { return Self.layout(GridSection(title: nil, style: .row, items: []), 400) }
+            let made = Self.layout(self.laid[index], environment.container.effectiveContentSize.width - 48 - self.sides.left - self.sides.right)
             made.contentInsets.leading += self.sides.left
             made.contentInsets.trailing += self.sides.right
             return made
@@ -226,8 +230,11 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         showFlow(isFlow, filled, fading: isSwitch, from: mark)
         scroll.isHidden = isFlow
         pageHeader?.heading = nil
-        grid.collectionViewLayout?.invalidateLayout()
-        if !isFlow { grid.reloadData() }
+        if !isFlow {
+            laid = self.sections
+            grid.reloadData()
+            grid.collectionViewLayout?.invalidateLayout()
+        }
         settle(empty: filled.isEmpty ? empty() : nil, below: headerHeight)
         defer { if isSwitch { fly(from: old, mark) } }
         guard !isFlow, !kept.isEmpty else { return }
@@ -349,18 +356,18 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
     override func didScroll() {
         super.didScroll()
         flights.scrolled(scroll.contentView.bounds.minY)
-        guard let pageHeader, let made, sections.count > 1 || sections.first?.title != nil, pageHeader.isScrolled else {
+        guard let pageHeader, let made, laid.count > 1 || laid.first?.title != nil, pageHeader.isScrolled else {
             pageHeader?.heading = nil
             return
         }
         let top = scroll.contentView.bounds.minY + pageHeader.shownHeight
-        var low = 0, high = sections.count - 1
+        var low = 0, high = laid.count - 1
         while low < high {
             let middle = (low + high + 1) / 2
             let frame = grid.collectionViewLayout?.layoutAttributesForSupplementaryView(ofKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: middle))?.frame
             if (frame?.minY ?? 0) <= top { low = middle } else { high = middle - 1 }
         }
-        pageHeader.heading = sections[low].title
+        pageHeader.heading = laid[low].title
         pageHeader.openHeading = { made.open(from: $0, $0.bounds) }
     }
 
@@ -368,12 +375,12 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
 
     var selectedItems: [GridItem] { grid.selectionIndexPaths.sorted().compactMap(item) }
 
-    func numberOfSections(in collectionView: NSCollectionView) -> Int { sections.count }
-    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { sections[section].items.count }
+    func numberOfSections(in collectionView: NSCollectionView) -> Int { laid.count }
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { laid[section].items.count }
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: Self.cell, for: indexPath) as! CardItem
-        var section = sections[indexPath.section]
+        var section = laid[indexPath.section]
         if section.style == .top, indexPath.item > 0 { section.style = .row }
         item.card.show(section.items[indexPath.item], section)
         item.card.menuFor = { [weak self, weak item] in self?.menu(for: item) }
@@ -386,8 +393,8 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
     /// The covers of those that come next are read before they are in sight.
     func collectionView(_ collectionView: NSCollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
         Artwork.shared.prepare(indexPaths.compactMap { path in
-            guard let item = item(at: path), sections[path.section].showsArt, item.picture == nil, item.collage.isEmpty, let art = item.art else { return nil }
-            return (art, sections[path.section].style == .row ? .row : .card)
+            guard let item = item(at: path), laid[path.section].showsArt, item.picture == nil, item.collage.isEmpty, let art = item.art else { return nil }
+            return (art, laid[path.section].style == .row ? .row : .card)
         })
     }
 
@@ -407,8 +414,8 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
             activate(header.topAnchor.constraint(equalTo: view.topAnchor), header.bottomAnchor.constraint(equalTo: view.bottomAnchor), header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: sides.left),
                      header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -sides.right))
         } else {
-            let title = sections[indexPath.section].title ?? ""
-            let words: NSView = made.map { jumps in GroupHeading(title) { jumps.open(from: $0, $0.bounds) } } ?? (sections[indexPath.section].logo.map { logo in
+            let title = laid[indexPath.section].title ?? ""
+            let words: NSView = made.map { jumps in GroupHeading(title) { jumps.open(from: $0, $0.bounds) } } ?? (laid[indexPath.section].logo.map { logo in
                 let picture = NSImageView(image: logo)
                 picture.setAccessibilityElement(false)
                 return stack(.horizontal, 7, [picture, label(title, 18, .semibold)])
@@ -416,7 +423,7 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
             view.add(words)
             activate(words.leadingAnchor.constraint(equalTo: view.leadingAnchor), words.centerYAnchor.constraint(equalTo: view.centerYAnchor),
                      words.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor))
-            if let action = sections[indexPath.section].action {
+            if let action = laid[indexPath.section].action {
                 let button = ActionButton(title: action.title, image: nil, handler: action.run)
                 button.isBordered = false
                 button.contentTintColor = .controlAccentColor
@@ -425,7 +432,7 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
                 activate(button.leadingAnchor.constraint(equalTo: words.trailingAnchor, constant: 12), button.centerYAnchor.constraint(equalTo: words.centerYAnchor, constant: 1),
                          button.heightAnchor.constraint(greaterThanOrEqualToConstant: 24))
             }
-            if sections[indexPath.section].isStrip {
+            if laid[indexPath.section].isStrip {
                 let section = indexPath.section, arrows = ShelfArrows { [weak grid] in grid?.shelf(section) }
                 view.add(arrows)
                 activate(arrows.trailingAnchor.constraint(equalTo: view.trailingAnchor), arrows.centerYAnchor.constraint(equalTo: view.centerYAnchor),

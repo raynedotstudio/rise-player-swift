@@ -1,0 +1,57 @@
+name: Spec
+description: Plan a larger change to Rise Player for Mac in detail before building it.
+title: "Spec: "
+body:
+  - type: checkboxes
+    id: search
+    attributes:
+      label: Before you start
+      options:
+        - label: I’ve searched for an existing issue and couldn’t find one.
+          required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What is the change, and why is it needed? If it started as a feature request, link to it.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Design
+      description: How will it look and work? Mockups are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Code changes
+      description: Which parts need to change? List anything new or different in the core too. Examples in Swift are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility
+      description: Does it break anything, such as extensions or saved settings? Does it need a newer version of macOS, or a new dependency?
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Platforms
+      options:
+        - macOS only
+        - Windows and Mac
+    validations:
+      required: true
+  - type: dropdown
+    id: difficulty
+    attributes:
+      label: Difficulty
+      description: Your best guess is fine.
+      options:
+        - Low
+        - Medium
+        - High
+    validations:
+      required: true

@@ -1,0 +1,53 @@
+name: Feature request
+description: Suggest an idea for Rise Player for Mac.
+title: "Feature: "
+labels: ["enhancement"]
+body:
+  - type: checkboxes
+    id: search
+    attributes:
+      label: Before you start
+      options:
+        - label: I’ve searched for an existing issue and couldn’t find one.
+          required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to see?
+      description: Describe your idea and how it would work. Mockups and screenshots of other apps are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Why would it help?
+      description: What are you trying to do, and what do you do at the moment instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Rise Player is this for?
+      options:
+        - Installing or updating
+        - Library
+        - Playback
+        - Streaming
+        - Discs and devices
+        - Settings
+        - Extensions
+        - Something else
+    validations:
+      required: true
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Platforms
+      description: Should this be in both versions of Rise Player?
+      options:
+        - label: This would be useful on Windows too.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?

@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Help
+    url: https://rayne.studio/rise/help/mac/
+    about: Find out how to use Rise Player, or fix a common problem.
+  - name: Questions and discussion
+    url: https://dsc.gg/rise-software
+    about: Ask a question or chat with us on Discord.
+  - name: Rise Player for Windows
+    url: https://github.com/raynedotstudio/rise-player-windows/issues/new/choose
+    about: Report a bug or suggest an idea for the Windows version.
+  - name: Translations
+    url: https://crowdin.com/project/rise-media-player
+    about: The Mac version is only in English for now, but you can help translate the Windows version.
