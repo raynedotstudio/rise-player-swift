@@ -32,11 +32,14 @@ case "${version##*.}" in
   *) art=release-wordmark icon=AppIcon ;;
 esac
 
+# An app that is built over the last one keeps its date, and then the Mac goes on showing the icon it had before.
+app="$root/build/dmg-build/Build/Products/Release/Rise Player.app"
+rm -rf "$app"
+
 echo "Building Rise Player ${version}…"
 xcodebuild -project "$project" -scheme "Rise Player" -configuration Release -derivedDataPath "$root/build/dmg-build" \
   ASSETCATALOG_COMPILER_APPICON_NAME="$icon" ${RISE_CORE_DIR:+RISE_CORE_DIR="$RISE_CORE_DIR"} build > "$out/build.log" 2>&1 \
   || { tail -20 "$out/build.log"; echo "error: it did not build, see build/dmg/build.log"; exit 1; }
-app="$root/build/dmg-build/Build/Products/Release/Rise Player.app"
 codesign --verify --deep --strict "$app"
 
 echo "Laying it out…"
