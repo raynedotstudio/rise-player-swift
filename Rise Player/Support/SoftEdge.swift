@@ -1,13 +1,12 @@
 import AppKit
-import CoreImage.CIFilterBuiltins
 
-/// What goes by under the top of a page is more and more blurred and faint the further up it is, and there is no line where that begins.
-/// Each part of it lies beside what it blurs, as the system blurs nothing but that.
+/// What goes by under the top of a page is fainter the further up it is, and there is no line where that begins. From macOS 26 on the system
+/// makes it soft as well, as it does under its own toolbars. Before that there is only the colour: a blur of our own is worked out anew for
+/// every frame in which anything in the window moves, and for every one while the window is dragged.
 @MainActor
 final class SoftEdge {
     /// How far below what it is for it begins.
     static let reach: CGFloat = 34
-    private let blurs: [NSView]
     private let veil = CAGradientLayer()
     private let top = Through()
 
@@ -21,51 +20,38 @@ final class SoftEdge {
     }
 
     init() {
-        // Each blurs what those under it have left, so they add up.
-        blurs = ([1.2, 2.5, 5, 9] as [Float]).map { radius in
-            let band = Through()
-            band.wantsLayer = true
-            band.layerUsesCoreImageFilters = true
-            let blur = CIFilter.gaussianBlur()
-            blur.radius = radius
-            band.backgroundFilters = [blur]
-            band.layer?.mask = CAGradientLayer()
-            return band
-        }
         top.layer = veil
         top.wantsLayer = true
         top.changed = { [weak self] in self?.paint() }
         // Which way is up depends on what it lies in.
         top.moved = { [weak self] in DispatchQueue.main.async { if let self { let frame = self.bounds; self.bounds = .zero; self.place(frame) } } }
-        for part in parts { part.setAccessibilityElement(false) }
-        for part in parts { part.alphaValue = 0; part.isHidden = true }
+        top.setAccessibilityElement(false)
+        top.alphaValue = 0
+        top.isHidden = true
     }
 
-    private var parts: [NSView] { blurs + [top] }
-
-    /// Puts it over what it blurs, and under the words that are over it.
-    func lay(in view: NSView, under header: NSView) { for part in parts { view.addSubview(part, positioned: .below, relativeTo: header) } }
-
-    /// How much of it is seen.
-    var level: CGFloat = 0 { didSet { if level != oldValue { for part in parts { part.alphaValue = level; part.isHidden = level == 0 } } } }
+    /// Puts it over what goes by, and under the words that are over it.
+    func lay(in view: NSView, under header: NSView) { view.addSubview(top, positioned: .below, relativeTo: header) }
 
     func show(_ isIt: Bool, animated: Bool) {
         let wanted: CGFloat = isIt ? 1 : 0
         guard aim != wanted else { return }
         aim = wanted
+        tell()
         guard animated, Motion.isOn else {
-            level = wanted
-            // Also when it was on its way.
-            parts.forEach { $0.alphaValue = wanted; $0.isHidden = !isIt }
+            top.alphaValue = wanted
+            top.isHidden = !isIt
             return
         }
-        if isIt { parts.forEach { $0.isHidden = false } }
-        Motion.run(0.2, { self.parts.forEach { $0.animator().alphaValue = wanted } }, then: { [weak self] in 
+        if isIt { top.isHidden = false }
+        Motion.run(0.2, { self.top.animator().alphaValue = wanted }, then: { [weak self] in
             guard let self, self.aim == wanted else { return }
-            level = wanted
-            parts.forEach { $0.isHidden = !isIt }
+            top.isHidden = !isIt
         })
     }
+
+    /// The system's own edge reaches as far down as this one.
+    private func tell() { RootViewController.current?.edge.height = aim == 1 ? max(bounds.height - Self.reach, 0) : 0 }
 
     private var aim: CGFloat = 0
     private var bounds = NSRect.zero
@@ -76,21 +62,9 @@ final class SoftEdge {
         bounds = frame
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let height = max(bounds.height, 1), soft = min(Self.reach * 2.2 / height, 0.9)
-        for (place, band) in blurs.enumerated() {
-            band.frame = frame
-            guard let mask = band.layer?.mask as? CAGradientLayer else { continue }
-            mask.frame = CGRect(origin: .zero, size: bounds.size)
-            // From the lower end, where the faintest begins, each a little further up.
-            let isDown = band.layer?.contentsAreFlipped() ?? false
-            mask.startPoint = CGPoint(x: 0, y: isDown ? 1 : 0)
-            mask.endPoint = CGPoint(x: 0, y: isDown ? 0 : 1)
-            let from = CGFloat(place) / CGFloat(blurs.count) * soft
-            mask.colors = [0, 0.3, 0.75, 1].map { NSColor.black.withAlphaComponent($0).cgColor }
-            mask.locations = [0, 0.3, 0.65, 1].map { NSNumber(value: from + $0 * soft / 2) }
-        }
         top.frame = frame
         CATransaction.commit()
+        if aim == 1 { tell() }
         paint()
     }
 
@@ -101,7 +75,7 @@ final class SoftEdge {
         top.effectiveAppearance.performAsCurrentDrawingAppearance {
             let plain = NSColor.windowBackgroundColor.usingColorSpace(.sRGB) ?? .black
             let page = colour?.usingColorSpace(.sRGB).flatMap { plain.blended(withFraction: $0.alphaComponent, of: $0.withAlphaComponent(1)) } ?? plain
-            let most: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.72
+            let most: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : SystemEdge.isThere ? 0.72 : 0.94
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             veil.colors = [1, 0.92, 0.6, 0.22, 0].map { page.withAlphaComponent(most * $0).cgColor }
@@ -112,4 +86,46 @@ final class SoftEdge {
             CATransaction.commit()
         }
     }
+}
+
+/// Apple's soft edge, which is there under whatever lies over the top of a page. What lies there is empty, as the titles and buttons of a page
+/// are part of it and move with it.
+@MainActor
+final class SystemEdge {
+    static var isThere: Bool { if #available(macOS 26.1, *) { true } else { false } }
+    private static let toolbar: CGFloat = 52
+    private var room: NSLayoutConstraint?
+
+    /// It lies over the page, and clicks and scrolling are for that.
+    private final class Open: NSView {
+        private weak var page: NSViewController?
+
+        init(to page: NSViewController) {
+            self.page = page
+            super.init(frame: .zero)
+            setAccessibilityElement(false)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let superview, let page = page?.view, let over = page.superview, frame.contains(point) else { return nil }
+            return page.hitTest(over.convert(superview.convert(point, to: nil), from: nil))
+        }
+    }
+
+    init(over item: NSSplitViewItem) {
+        guard #available(macOS 26.1, *) else { return }
+        let empty = NSSplitViewItemAccessoryViewController()
+        empty.view = Open(to: item.viewController)
+        empty.view.translatesAutoresizingMaskIntoConstraints = false
+        empty.automaticallyAppliesContentInsets = false
+        empty.preferredScrollEdgeEffectStyle = .soft
+        room = empty.view.heightAnchor.constraint(equalToConstant: 0)
+        room?.isActive = true
+        item.addTopAlignedAccessoryViewController(empty)
+    }
+
+    /// From the top of the window down.
+    var height: CGFloat = 0 { didSet { if height != oldValue { room?.constant = max(height - Self.toolbar, 0) } } }
 }

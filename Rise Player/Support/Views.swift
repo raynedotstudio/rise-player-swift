@@ -432,6 +432,25 @@ func commandButton(_ title: String, _ name: String, primary: Bool = false, actio
     return button
 }
 
+/// How wide buttons are with their words. To ask one is slow, as it lays itself out for that, and each page asks
+/// for all of its buttons several times.
+@MainActor
+enum ButtonWidths {
+    private static var known: [String: CGFloat] = [:]
+
+    static func worded(_ button: NSButton) -> CGFloat {
+        let key = "\(type(of: button))|\(button.title)|\(button.font?.fontName ?? "")|\(button.font?.pointSize ?? 0)|\(button.controlSize.rawValue)|\(button.bezelStyle.rawValue)|\(button.image?.size.width ?? 0)|\(button.isBordered)|\(button.imageHugsTitle)"
+        if let width = known[key] { return width }
+        let was = button.imagePosition
+        button.imagePosition = .imageLeading
+        defer { button.imagePosition = was }
+        let width = button.intrinsicContentSize.width
+        if known.count > 500 { known = [:] }
+        known[key] = width
+        return width
+    }
+}
+
 final class ActionButton: NSButton {
     private var handler: () -> Void = {}
 

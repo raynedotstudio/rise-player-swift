@@ -190,6 +190,19 @@ final class Arrangement {
         looksChanged()
     }
 
+    private func size(after steps: Int) -> CardSize? {
+        let all = CardSize.allCases, place = (all.firstIndex(of: size) ?? 1) + steps
+        return hasLayouts && all.indices.contains(place) ? all[place] : nil
+    }
+
+    func canZoom(_ steps: Int) -> Bool { size(after: steps) != nil }
+
+    func zoom(_ steps: Int) -> Bool {
+        guard let new = size(after: steps) else { return false }
+        choose(size: new)
+        return true
+    }
+
     func toggle(_ detail: CardDetail) {
         var new = shown
         if new.remove(detail) == nil { new.insert(detail) }

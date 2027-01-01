@@ -18,6 +18,7 @@ final class Artwork: @unchecked Sendable {
 
     private init() {
         followPlan()
+        NotificationCenter.default.addObserver(forName: .libraryChanged, object: nil, queue: nil) { _ in OnlineArtwork.forgetAddresses() }
         NotificationCenter.default.addObserver(forName: .settingChanged, object: "App.Performance", queue: .main) { _ in Artwork.shared.followPlan() }
     }
 
@@ -25,6 +26,14 @@ final class Artwork: @unchecked Sendable {
 
     /// Those on the screen stay.
     func forgetPictures() { pictures.removeAll() }
+
+    /// Few are kept while the listener is in another app, and as many as make scrolling smooth otherwise.
+    func rest(_ isIt: Bool) { pictures.most = isIt ? min(Performance.plan.coverBytes, 12 << 20) : Performance.plan.coverBytes }
+
+    /// Reads what will be in sight soon.
+    func prepare(_ wanted: [(path: String, size: Size)]) {
+        for one in wanted where ready(one.path, one.size) == nil { Task.detached(priority: .utility) { _ = await self.picture(for: one.path, one.size) } }
+    }
 
     /// The covers are read again where they are shown next.
     func forgetAll() {
@@ -37,7 +46,8 @@ final class Artwork: @unchecked Sendable {
         case row = 128, card = 400, large = 1200
     }
 
-    private func key(_ path: String, _ size: Size) -> String { "\(size.rawValue) \(path)" }
+    /// The songs of an album on a service have one picture, which is kept once.
+    private func key(_ path: String, _ size: Size) -> String { "\(size.rawValue) \(OnlineArtwork.has(path) ? OnlineArtwork.address(of: path) ?? path : path)" }
 
     /// The picture if it is at hand, so that a list scrolls without a flash. A larger one does for a row, too.
     func ready(_ path: String, _ size: Size = .card) -> NSImage? { keptPicture(key(path, size)) ?? (size == .row ? keptPicture(key(path, .card)) : nil) }
@@ -55,7 +65,9 @@ final class Artwork: @unchecked Sendable {
         let pixels = size.rawValue
         let found: NSImage?
         if OnlineArtwork.has(path) {
-            found = await OnlineArtwork.data(of: path, pixels: pixels).flatMap { Self.shrink($0, to: pixels) }
+            found = isLarge ? await OnlineArtwork.data(of: path, pixels: pixels).flatMap { Self.shrink($0, to: pixels) } : await OnlineArtwork.small(path, pixels)
+            // Not read because nobody waits for it any more, which does not say that there is none.
+            if found == nil, Task.isCancelled { return nil }
         } else if path.contains("://") {
             return nil
         } else if Core.isVideo(path) {
@@ -160,6 +172,39 @@ enum PictureStore {
         // FNV-1a, as Swift's own hashes are others each time the app starts.
         let hash = "\(path)|\(changed.timeIntervalSince1970)|\(facts[.size] ?? 0)".utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
         return (video ? folders.stills : folders.covers) + "/mac-" + String(hash, radix: 16) + ".jpg"
+    }
+
+    /// Where the picture at an address is kept.
+    static func file(address: String) -> String? {
+        guard Settings.shared.bool("Library.Cache.AlbumArt") else { return nil }
+        let hash = address.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+        return folders.covers + "/" + online + String(hash, radix: 16) + ".jpg"
+    }
+
+    private static let online = "mac-net-"
+    /// What the covers from the internet may take up on the disk, which is those of about a thousand albums.
+    private static let most = 32 << 20
+
+    static func write(_ data: Data, to file: String) {
+        // What a service sends for a card is small. Anything else is made so.
+        guard data.count < 160 << 10 else { return Artwork.shrink(data, to: Artwork.Size.card.rawValue).map { write($0, to: file) } ?? () }
+        let url = URL(fileURLWithPath: file)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// Lets go of the oldest of those from the internet once there are too many.
+    static func tidy() {
+        DispatchQueue.global(qos: .background).async {
+            let folder = URL(fileURLWithPath: folders.covers), keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+            let all = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []).filter { $0.lastPathComponent.hasPrefix(online) }
+                .compactMap { url in (try? url.resourceValues(forKeys: keys)).map { (url, $0.fileSize ?? 0, $0.contentModificationDate ?? .distantPast) } }.sorted { $0.2 > $1.2 }
+            var total = 0
+            for one in all {
+                total += one.1
+                if total > most { try? FileManager.default.removeItem(at: one.0) }
+            }
+        }
     }
 
     static func read(_ file: String, _ pixels: Int) -> NSImage? { NSImage.shared(file: file, atMost: pixels) }

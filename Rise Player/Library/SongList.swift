@@ -221,12 +221,52 @@ class SongListPage: ScrollingPage, Finds, NSTableViewDataSource, NSTableViewDele
 
     override func looksChanged() {
         super.looksChanged()
+        let hold = held
         look = RowLook(songs)
         // Rows that only change their height move there by themselves, and are drawn halfway.
         let was = offset, chosen = table.selectedRowIndexes
         table.reloadData()
         table.selectRowIndexes(chosen, byExtendingSelection: false)
-        goTo(was)
+        guard let hold else { return goTo(was) }
+        Motion.crossfade(scroll)
+        goTo(min(max(table.rect(ofRow: hold.row).midY - hold.middle + scroll.contentInsets.top, 0), lowest))
+    }
+
+    /// The row under the fingers, and where its middle is in what is seen, when its height is about to change.
+    private var held: (row: Int, middle: CGFloat)? {
+        guard look.height != Theme.rowHeight, super.offset > 40 else { return nil }
+        let top = scroll.contentView.bounds.minY
+        var row = pinchPoint.map { table.row(at: NSPoint(x: 10, y: table.convert($0, from: nil).y)) } ?? -1
+        if index(row) == nil { row = table.row(at: NSPoint(x: 10, y: top + scroll.contentView.bounds.height / 2)) }
+        return index(row) == nil ? nil : (row, table.rect(ofRow: row).midY - top)
+    }
+
+    private static let heights = ["Compact", "Normal", "Roomy"]
+
+    private func height(after steps: Int) -> String? {
+        let place = (Self.heights.firstIndex(of: Settings.shared.string("Look.RowHeight")) ?? 1) + steps
+        return !songs.isEmpty && Self.heights.indices.contains(place) ? Self.heights[place] : nil
+    }
+
+    override func canZoom(_ steps: Int) -> Bool { height(after: steps) != nil }
+
+    override func zoom(_ steps: Int) -> Bool {
+        guard let new = height(after: steps) else { return false }
+        Settings.shared.set("Look.RowHeight", new)
+        return true
+    }
+
+    private var prepared = 0..<0
+
+    /// The covers of the next rows, whichever way the list goes, are read before they are in sight.
+    private func prepareCovers() {
+        guard look.covers, !isAlbum, rows.count > 1 else { return }
+        let seen = table.rows(in: scroll.contentView.bounds)
+        guard seen.length > 0, abs(seen.location - prepared.lowerBound) >= 6 else { return }
+        let isDown = seen.location > prepared.lowerBound
+        prepared = seen.lowerBound..<seen.upperBound
+        let next = isDown ? seen.upperBound..<min(seen.upperBound + 24, rows.count) : max(seen.lowerBound - 24, 0)..<seen.lowerBound
+        Artwork.shared.prepare(next.compactMap { index($0).flatMap { songs[$0].art }.map { ($0, .row) } })
     }
 
     // MARK: Groups
@@ -241,6 +281,7 @@ class SongListPage: ScrollingPage, Finds, NSTableViewDataSource, NSTableViewDele
 
     override func didScroll() {
         super.didScroll()
+        prepareCovers()
         guard let pageHeader else { return }
         guard let jumps, pageHeader.isScrolled, !headings.isEmpty else { return pageHeader.heading = nil }
         let row = table.row(at: NSPoint(x: 10, y: scroll.contentView.bounds.minY + pageHeader.shownHeight))

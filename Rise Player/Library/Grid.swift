@@ -58,7 +58,7 @@ struct GridSection {
 }
 
 /// Cards in rows, which albums, artists, videos, playlists and search all use.
-class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDelegate {
+class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewPrefetching {
     let grid = CardGrid()
     private(set) var sections: [GridSection] = []
     private var header = NSView()
@@ -89,6 +89,7 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         grid.backgroundColors = [.clear]
         grid.dataSource = self
         grid.delegate = self
+        grid.prefetchDataSource = self
         grid.isSelectable = true
         grid.allowsMultipleSelection = true
         grid.chosen = { [weak self] in self?.selectedItems.compactMap(\.entry) ?? [] }
@@ -252,6 +253,9 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         }.sorted { $0.0 < $1.0 }
     }
 
+    override func canZoom(_ steps: Int) -> Bool { arrangement?.canZoom(steps) ?? false }
+    override func zoom(_ steps: Int) -> Bool { arrangement?.zoom(steps) ?? false }
+
     private func seen() -> [CoverFlights.Seen] {
         if let flow { return flow.covers.seen() }
         return scroll.isHidden ? [] : cards.compactMap { flights.seen($0.card.cover, $0.item.key) }
@@ -260,8 +264,11 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
     /// What the listener is looking at, to have it in sight the other way too, and how far down the page it is. At the top that is the top.
     private func mark() -> (key: String, top: CGFloat?)? {
         if let flow { return flow.covers.item.map { ($0.key, nil) } }
-        if let chosen = selectedItems.first { return (chosen.key, nil) }
+        if pinchPoint == nil, let chosen = selectedItems.first { return (chosen.key, nil) }
         guard offset > 40 else { return nil }
+        if let point = pinchPoint, let path = grid.indexPathForItem(at: grid.convert(point, from: nil)), let item = item(at: path), let frame = grid.layoutAttributesForItem(at: path)?.frame {
+            return (item.key, frame.minY - scroll.contentView.bounds.minY)
+        }
         let top = scroll.contentView.bounds.minY + (pageHeader?.shownHeight ?? 56)
         for one in cards {
             if let frame = grid.layoutAttributesForItem(at: one.path)?.frame, frame.minY >= top - frame.height / 2 { return (one.item.key, max(frame.minY - scroll.contentView.bounds.minY, 0)) }
@@ -284,7 +291,7 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         if let mark, let path = place(of: mark.key), let frame = grid.layoutAttributesForItem(at: path)?.frame {
             let bounds = scroll.contentView.bounds, top = pageHeader?.shownHeight ?? 56
             if let wanted = mark.top {
-                goTo(max(frame.minY - wanted + scroll.contentInsets.top, 0))
+                goTo(min(max(frame.minY - wanted + scroll.contentInsets.top, 0), lowest))
             } else if frame.minY < bounds.minY + top || frame.maxY > bounds.maxY - bottomInset {
                 goTo(max(frame.midY - (bounds.height + top - bottomInset) / 2 + scroll.contentInsets.top, 0))
             }
@@ -375,6 +382,14 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
 
     func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) { (item as? CardItem)?.card.wake() }
     func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) { (item as? CardItem)?.card.rest() }
+
+    /// The covers of those that come next are read before they are in sight.
+    func collectionView(_ collectionView: NSCollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+        Artwork.shared.prepare(indexPaths.compactMap { path in
+            guard let item = item(at: path), sections[path.section].showsArt, item.picture == nil, item.collage.isEmpty, let art = item.art else { return nil }
+            return (art, sections[path.section].style == .row ? .row : .card)
+        })
+    }
 
     /// A menu is about everything that is chosen when it is opened on a part of it.
     private func menu(for card: CardItem?) -> NSMenu? {

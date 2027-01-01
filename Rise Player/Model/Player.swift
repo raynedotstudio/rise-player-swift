@@ -92,12 +92,13 @@ final class Player {
     }
 
     /// Only while something is open: nothing has to be looked at before and after that.
-    private func startClock() {
-        guard timer == nil else { return }
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+    private func startClock(every seconds: Double = 0.25) {
+        guard timer?.timeInterval != seconds else { return }
+        timer?.invalidate()
+        let timer = Timer(timeInterval: seconds, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        timer.tolerance = 0.05
+        timer.tolerance = seconds / 5
         // Goes on while a menu is open or a slider is held.
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -401,6 +402,8 @@ final class Player {
             if chapters.contains(where: \.isIntro) { followChapters() }
         }
         ticks += 1
+        // While it is paused there is little to see. What starts it again looks at once.
+        if timer != nil { startClock(every: state.playing || isBusy || now.isVideo || showsMacVolume || online.service != nil ? 0.25 : 1) }
         if showsMacVolume, ticks % 4 == 0 { followMacVolume(true) }
         if now.isVideo, let readings = engine.readings(video: true) {
             let lines = [readings.secondSubtitle, readings.subtitle].filter { !$0.isEmpty }

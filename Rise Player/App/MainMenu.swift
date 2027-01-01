@@ -14,6 +14,13 @@ enum MainMenu {
         return item
     }
 
+    /// Only its key counts, for one that is typed in two ways.
+    private static func hidden(_ item: NSMenuItem) -> NSMenuItem {
+        item.isHidden = true
+        item.allowsKeyEquivalentWhenHidden = true
+        return item
+    }
+
     private static func standard(_ title: String, _ action: Selector, _ key: String = "", _ flags: NSEvent.ModifierFlags = .command) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = flags
@@ -117,6 +124,8 @@ enum MainMenu {
             [places, item("Back", "[", .command, { _ in root?.canGoBack ?? false }) { root?.back() },
              item("Forward", "]", .command, { _ in root?.canGoForward ?? false }) { root?.forward() }],
             [showing("nowPlaying", "Now Playing", "p", [.command, .shift]), showing("queue", "Queue"), showing("lyrics", "Lyrics")],
+            [item("Zoom In", "+", .command, { _ in root?.canZoom(1) ?? false }) { root?.zoom(1) }, hidden(item("Zoom In Without Shift", "=", .command, { _ in root?.canZoom(1) ?? false }) { root?.zoom(1) }),
+             item("Zoom Out", "-", .command, { _ in root?.canZoom(-1) ?? false }) { root?.zoom(-1) }],
             [item("Hide Sidebar", "s", [.command, .control], { item in
                 item.title = root?.isSidebarShown == false ? "Show Sidebar" : "Hide Sidebar"
                 return root?.isShowingPlayer == false

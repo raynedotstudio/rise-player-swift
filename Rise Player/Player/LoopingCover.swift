@@ -17,6 +17,9 @@ final class LoopingCover: NSView {
     /// Told when the first picture of a video is there.
     var appeared: () -> Void = {}
     var isPlaying = true { didSet { if isPlaying != oldValue { play() } } }
+    /// Nobody sees it while other windows cover this one, or it is in the Dock.
+    private var isCovered = false { didSet { if isCovered != oldValue { play() } } }
+    private var covering: Any?
 
     private let corners: CGFloat?
 
@@ -32,7 +35,19 @@ final class LoopingCover: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { close() } }
+    deinit { covering.map(NotificationCenter.default.removeObserver) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        covering.map(NotificationCenter.default.removeObserver)
+        covering = nil
+        isCovered = false
+        guard let window else { return close() }
+        covering = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: nil) { [weak self] note in
+            MainActor.assumeIsolated { self?.isCovered = (note.object as? NSWindow)?.occlusionState.contains(.visible) == false }
+        }
+    }
+
 
     override func layout() {
         super.layout()
@@ -94,9 +109,11 @@ final class LoopingCover: NSView {
 
     private func play() {
         guard let video else { return }
-        _ = rise_video_loop_play(video, isPlaying)
+        // The first picture is there for when it is seen again.
+        let moves = isPlaying && !(isCovered && !isHidden)
+        _ = rise_video_loop_play(video, moves)
         timer?.invalidate()
-        timer = !isPlaying ? nil : Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
+        timer = !moves ? nil : Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
     }
 
     private func step() {
@@ -112,6 +129,7 @@ final class LoopingCover: NSView {
             superview?.layer?.add(fade, forKey: "appear")
         }
         isHidden = false
+        if isCovered { play() }
         appeared()
     }
 

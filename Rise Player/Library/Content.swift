@@ -13,6 +13,36 @@ class PageViewController: NSViewController {
         get { 0 }
         set {}
     }
+    /// Shows things this many steps larger, or smaller below nothing. Says whether there was such a size.
+    @discardableResult
+    func zoom(_ steps: Int) -> Bool { false }
+    func canZoom(_ steps: Int) -> Bool { false }
+    /// What is under the fingers stays there while it gets another size.
+    private var pinchedAt: (point: NSPoint, when: TimeInterval)?
+    private let pinch = Pinch()
+    private var beforeSmart = -1
+
+    /// Where the fingers are, in the window, if it was them that changed the size.
+    var pinchPoint: NSPoint? { pinchedAt.flatMap { CACurrentMediaTime() - $0.when < 0.4 ? $0.point : nil } }
+
+    override func magnify(with event: NSEvent) {
+        guard canZoom(1) || canZoom(-1) else { return super.magnify(with: event) }
+        pinchedAt = (event.locationInWindow, CACurrentMediaTime())
+        pinch.take(event) { zoom($0) }
+    }
+
+    /// Two taps with two fingers: as large as it gets, and back.
+    override func smartMagnify(with event: NSEvent) {
+        guard canZoom(1) || canZoom(-1) else { return super.smartMagnify(with: event) }
+        pinchedAt = (event.locationInWindow, CACurrentMediaTime())
+        if canZoom(1) {
+            beforeSmart = canZoom(2) ? -2 : -1
+            zoom(-beforeSmart)
+        } else {
+            zoom(beforeSmart)
+        }
+    }
+
     /// How it is sorted and shown, for the View menu.
     var arrangement: Arrangement? { nil }
     /// It is shown under the covers of Cover Flow, which have its picture and its name already.

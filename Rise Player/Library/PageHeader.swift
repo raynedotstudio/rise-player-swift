@@ -162,7 +162,8 @@ final class PageHeader: NSView {
         let iconSide: CGFloat = picture.isHidden ? 0 : small ? 22 : 32
         let titleX = Self.side + (iconSide > 0 ? iconSide + 10 : 0)
         let gap: CGFloat = 8
-        func widths(_ short: Bool) -> [CGFloat] { buttons.map { Self.width($0, short: short) } }
+        let all = (buttons.map { Self.width($0, short: false) }, buttons.map { Self.width($0, short: true) })
+        func widths(_ short: Bool) -> [CGFloat] { short ? all.1 : all.0 }
         // Those that are hidden take no room.
         func total(_ all: [CGFloat]) -> CGFloat { all.reduce(0, +) + gap * CGFloat(max(all.filter { $0 > 0 }.count - 1, 0)) }
         var isBeside = beside && buttons.contains { !$0.isHidden }
@@ -206,10 +207,7 @@ final class PageHeader: NSView {
         if view.isHidden { return 0 }
         guard let button = view as? NSButton, button.image != nil else { return ceil(view.fittingSize.width) }
         if short { return 36 }
-        let was = button.imagePosition
-        button.imagePosition = .imageLeading
-        defer { button.imagePosition = was }
-        return ceil(button.intrinsicContentSize.width)
+        return ceil(ButtonWidths.worded(button))
     }
 
     /// How high it is before the page is scrolled, which is where the page begins.
@@ -322,6 +320,9 @@ class ScrollingPage: PageViewController {
         emptyTop?.constant = topInset
         if atTop { goTo(0) } else if new.left != was.left { goTo(scroll.contentView.bounds.minY + new.top) }
     }
+
+    /// How far down it can be scrolled.
+    var lowest: CGFloat { max((scroll.documentView?.frame.height ?? 0) + scroll.contentInsets.top + scroll.contentInsets.bottom - scroll.contentView.bounds.height, 0) }
 
     func goTo(_ offset: CGFloat) {
         scroll.contentView.scroll(to: NSPoint(x: -scroll.contentInsets.left, y: offset - scroll.contentInsets.top))

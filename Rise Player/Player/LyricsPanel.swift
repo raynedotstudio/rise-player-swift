@@ -109,7 +109,9 @@ final class LyricsPanel: NSViewController {
         link?.add(to: .main, forMode: .common)
         // A window that is on no screen has no frames, and is still to be right once it is seen.
         slow?.invalidate()
-        slow = .scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
+        slow = .scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step(); self?.pace() } }
+        slow?.tolerance = 0.03
+        pace()
     }
 
     override func viewDidDisappear() {
@@ -266,6 +268,12 @@ final class LyricsPanel: NSViewController {
     }
 
     // MARK: Following
+
+    /// Every frame counts only while words are sung along. Otherwise the slow one is enough.
+    private func pace() {
+        let moves = player.isPlaying && lyrics.sheet?.isTimed == true && Motion.isOn
+        if link?.isPaused == moves { link?.isPaused = !moves }
+    }
 
     @objc private func step() { stepNow(animated: hasPlace) }
 

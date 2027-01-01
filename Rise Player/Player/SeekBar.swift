@@ -4,6 +4,7 @@ import Combine
 /// Where the song is. Drag it, click it, or use the arrow keys once it has the focus.
 final class SeekBar: NSView {
     private var fraction = 0.0
+    private var drawn = -1.0, drawnOf: Int64 = -1
     private var dragging: Double? { didSet { needsDisplay = true } }
     private var hover: CGFloat? { didSet { needsDisplay = true } }
     private var follow: Set<AnyCancellable> = []
@@ -25,7 +26,9 @@ final class SeekBar: NSView {
             guard let self else { return }
             fraction = duration > 0 ? min(Double(position) / Double(duration), 1) : 0
             setAccessibilityValue(Format.time(position))
-            if dragging == nil { needsDisplay = true }
+            // A long song moves it by less than can be seen each time.
+            let at = (Double(max(bounds.width - 14, 0)) * fraction * 2).rounded()
+            if dragging == nil, at != drawn || duration != drawnOf { (drawn, drawnOf) = (at, duration); needsDisplay = true }
         }.store(in: &follow)
         player.$accent.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &follow)
         player.$chapters.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &follow)
@@ -205,11 +208,14 @@ final class Times {
         let beside = Settings.shared.bool("Player.TimeOnSeekBar")
         elapsed.isHidden = !beside
         total.isHidden = !beside
+        show(Player.shared.position, Player.shared.duration)
     }
 
     private func show(_ position: Int64, _ duration: Int64) {
+        guard !elapsed.isHidden else { return }
         elapsed.show(Self.left(position, duration), "Time: ")
-        total.stringValue = duration > 0 ? Format.time(duration) : "Live"
+        let whole = duration > 0 ? Format.time(duration) : "Live"
+        if total.stringValue != whole { total.stringValue = whole }
     }
 
     /// How far it is, or how long it still goes on, as the listener last chose.

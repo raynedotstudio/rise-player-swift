@@ -249,6 +249,8 @@ final class HeroBackdrop: NSView {
     private let picture = CALayer()
     private let edge = CAGradientLayer()
     private var turn = 0
+    /// As wide as what is seen of the page, so that its middle is in the middle. Under the sidebars it goes on mirrored.
+    private let left = MirrorView(past: .left), right = MirrorView(past: .right), stage = NSView()
 
     init() {
         super.init(frame: .zero)
@@ -259,10 +261,19 @@ final class HeroBackdrop: NSView {
         picture.opacity = level
         video.alphaValue = 0.32
         edge.colors = [NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.55).cgColor, NSColor.clear.cgColor]
-        layer?.addSublayer(picture)
         layer?.mask = edge
-        add(video)
-        video.fill(self)
+        stage.wantsLayer = true
+        stage.layer?.masksToBounds = true
+        stage.layer?.addSublayer(picture)
+        stage.add(video)
+        video.fill(stage)
+        right.add(stage)
+        stage.fill(right)
+        left.add(right)
+        right.fill(left)
+        add(left)
+        activate(left.topAnchor.constraint(equalTo: topAnchor), left.bottomAnchor.constraint(equalTo: bottomAnchor),
+                 left.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor), left.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor))
         // The still picture stays until the first of the video is there.
         video.appeared = { [weak self] in self?.picture.opacity = 0 }
         setAccessibilityElement(false)
@@ -312,7 +323,10 @@ final class HeroBackdrop: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        picture.frame = bounds
+        let middle = left.frame
+        left.isOn = middle.minX > 0.5
+        right.isOn = bounds.maxX - middle.maxX > 0.5
+        picture.frame = CGRect(origin: .zero, size: middle.size)
         edge.frame = bounds
         // Inside a table the layers are upside down.
         let flipped = layer?.contentsAreFlipped() ?? false

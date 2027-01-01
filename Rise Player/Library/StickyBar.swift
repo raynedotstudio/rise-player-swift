@@ -21,10 +21,7 @@ final class HeroButtons: NSStackView {
         let shown = arrangedSubviews.filter { !$0.isHidden }
         return shown.reduce(CGFloat(max(shown.count - 1, 0)) * spacing) { sum, view in
             guard let button = view as? NSButton, button.image != nil else { return sum + view.fittingSize.width }
-            let was = button.imagePosition
-            button.imagePosition = .imageLeading
-            defer { button.imagePosition = was }
-            return sum + button.intrinsicContentSize.width
+            return sum + ButtonWidths.worded(button)
         }
     }
 

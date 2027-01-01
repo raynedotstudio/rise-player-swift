@@ -32,7 +32,17 @@ final class SignInSheet: NSViewController, WKNavigationDelegate, WKUIDelegate {
     private var setup: SpotifySetupView?
     private var isDone = false
 
+    private static var wasShown = false
+
+    /// As above, for what earlier versions left. Who is signed in is kept elsewhere.
+    static func tidy() {
+        guard !wasShown, !Folders.isAside, let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first, let id = Bundle.main.bundleIdentifier else { return }
+        let folder = caches.appendingPathComponent(id).appendingPathComponent("WebKit")
+        DispatchQueue.global(qos: .background).async { try? FileManager.default.removeItem(at: folder) }
+    }
+
     static func show(_ service: Service, from window: NSWindow? = nil) {
+        wasShown = true
         guard let host = window ?? RootViewController.current?.view.window else { return }
         let sheet = SignInSheet(service)
         host.beginSheet(NSWindow(contentViewController: sheet))
@@ -271,6 +281,8 @@ final class SignInSheet: NSViewController, WKNavigationDelegate, WKUIDelegate {
         web.stopLoading()
         web.loadHTMLString("", baseURL: nil)
         setup?.stop()
+        // What its pages left to load faster the next time takes more room than all else, and is seldom of use again.
+        web.configuration.websiteDataStore.removeData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) {}
         // Half a setup is of no use.
         if setup != nil, !isDone { Streaming.shared.call("soloist.forget") }
         if let window = view.window { window.sheetParent?.endSheet(window) }

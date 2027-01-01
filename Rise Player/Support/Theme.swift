@@ -110,7 +110,8 @@ enum Format {
     static func time(_ ms: Int64) -> String {
         let seconds = max(0, ms / 1000)
         let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        func two(_ n: Int64) -> String { n < 10 ? "0\(n)" : "\(n)" }
+        return h > 0 ? "\(h):\(two(m)):\(two(s))" : "\(m):\(two(s))"
     }
 
     static func length(_ ms: Int64) -> String {

@@ -6,8 +6,50 @@ enum OnlineArtwork {
     private static let lock = NSLock()
     private static var told: [String: String] = [:]
 
+    /// The pictures of the library's songs, as the core was asked for them. An empty one is of a song without.
+    private static var known: [String: String] = [:]
+
     /// The picture a stream says it has.
     static func note(_ url: String, for path: String) { lock.withLock { told[path] = url } }
+
+    /// The library was read again, and songs may have other covers now.
+    static func forgetAddresses() { lock.withLock { known = [:] } }
+
+    /// Where the picture of a queue path is, which the songs of an album share. Nil when only the service itself can say.
+    static func address(of path: String) -> String? {
+        if path.hasPrefix("http") { return isPicture(path) ? path : lock.withLock { told[path] } }
+        if let found = lock.withLock({ told[path] ?? known[path] }) { return found.isEmpty ? nil : found }
+        guard Streaming.shared.isOpen else { return nil }
+        let found = Streaming.shared.call("libraryCover", ["path": path]) as? String ?? ""
+        lock.withLock { known[path] = found }
+        return found.isEmpty ? nil : found
+    }
+
+    private static var underWay: [String: Task<NSImage?, Never>] = [:]
+
+    /// A small picture, from the disk when it was seen before. Several that want the same one wait for one download.
+    static func small(_ path: String, _ pixels: Int) async -> NSImage? {
+        guard Streaming.isOn else { return nil }
+        let address = address(of: path), file = address.flatMap(PictureStore.file(address:))
+        if let file, let kept = PictureStore.read(file, pixels) { return kept }
+        // Those that are only scrolled past are not worth a download.
+        try? await Task.sleep(for: .milliseconds(40))
+        guard !Task.isCancelled else { return nil }
+        let key = "\(pixels) \(address ?? path)"
+        let task = lock.withLock {
+            if let one = underWay[key] { return one }
+            let one = Task.detached(priority: .userInitiated) { () -> NSImage? in
+                defer { lock.withLock { underWay[key] = nil } }
+                // Large enough for a card, as that is what is kept.
+                guard let data = await data(of: address.map(isPicture) == true ? address! : path, pixels: Artwork.Size.card.rawValue), !data.isEmpty else { return nil }
+                if let file { PictureStore.write(data, to: file) }
+                return Artwork.shrink(data, to: pixels)
+            }
+            underWay[key] = one
+            return one
+        }
+        return await task.value
+    }
 
     static func has(_ path: String) -> Bool {
         guard !path.hasPrefix("/"), path.contains(":") else { return false }

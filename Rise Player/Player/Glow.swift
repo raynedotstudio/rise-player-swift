@@ -18,7 +18,14 @@ final class Glow: NSView {
         NotificationCenter.default.publisher(for: .settingChanged).receive(on: RunLoop.main).sink { [weak self] note in
             if ["Look.Glow", "Look.Animations", "Player.AccentColour"].contains(note.object as? String) { self?.update() }
         }.store(in: &follow)
+        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification).sink { [weak self] note in
+            guard let self, let of = note.object as? NSWindow, of === window else { return }
+            isCovered = !of.occlusionState.contains(.visible)
+        }.store(in: &follow)
     }
+
+    /// Nobody sees it while other windows cover this one, or it is in the Dock.
+    private var isCovered = false { didSet { if isCovered != oldValue { update() } } }
 
     required init?(coder: NSCoder) { fatalError() }
     deinit { rise_beat_close(beat) }
@@ -40,7 +47,7 @@ final class Glow: NSView {
     private func update() {
         layer?.shadowColor = (Player.shared.accent ?? Theme.accent).cgColor
         let kind = Hearing.glow
-        let isSeen = window != nil && !isHiddenOrHasHiddenAncestor
+        let isSeen = window != nil && !isHiddenOrHasHiddenAncestor && !isCovered
         let moves = kind == "Beat" && Player.shared.isPlaying && isSeen && Motion.isOn
         moves ? listen() : rest()
         if !moves { show(kind == "Off" ? 0 : 0.6, over: 0.4) }

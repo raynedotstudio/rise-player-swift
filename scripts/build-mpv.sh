@@ -109,7 +109,8 @@ make_mpv() {
   sed -i '' "s|^if features\['coreaudio'\]\$|&\\
     sources += files('osdep/utils-mac.c')|" meson.build
   grep -q "^    sources += files('osdep/utils-mac.c')" meson.build
-  meson setup made-here --prefix="$made" --libdir=lib --buildtype=release --wrap-mode=nofallback \
+  # Only what the core calls can be seen from outside. So the linker can leave out all that nothing uses, which is a lot.
+  LDFLAGS="$LDFLAGS -Wl,-dead_strip -Wl,-exported_symbol,_mpv_*" meson setup made-here --prefix="$made" --libdir=lib --buildtype=release --wrap-mode=nofallback \
     -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=disabled -Dbuild-date=false \
     -Dlua=luajit -Dlibbluray=enabled -Ddvdnav=enabled -Duchardet=enabled -Diconv=enabled -Dzlib=enabled -Dcoreaudio=enabled -Davfoundation=enabled
   ninja -C made-here -j"$jobs" install

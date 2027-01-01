@@ -15,8 +15,8 @@ struct Performance: Decodable {
             ?? Performance(name: "Balanced", closesPages: true, pagesKept: 3, coverPixelsKept: 4_000_000, playsMotionArt: true)
     }
 
-    /// What is kept of covers that are not on the screen. Most Macs have the memory for the largest plan, which is no reason to take it unasked.
-    var coverBytes: Int { min(coverPixelsKept * 4, Settings.shared.string("App.Performance") == "Maximum" ? .max : 12 << 20) }
+    /// What is kept of covers that are not on the screen, a few screens of them: with less, each is read again whenever it comes back. Most Macs have the memory for the largest plan, which is no reason to take it unasked.
+    var coverBytes: Int { min(coverPixelsKept * 4, Settings.shared.string("App.Performance") == "Maximum" ? .max : 64 << 20) }
 }
 
 /// What was freed stays with the app until the system is told that it can have it, which comes to as much again as is in use.
@@ -30,7 +30,8 @@ enum Spare {
         source.setEventHandler { MainActor.assumeIsolated { Artwork.shared.forgetPictures(); giveBack(after: 0) } }
         source.resume()
         pressure = source
-        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { giveBack() } }
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { Artwork.shared.rest(true); giveBack() } }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in Artwork.shared.rest(false) }
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { giveBack() } }
     }
 

@@ -34,6 +34,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     var arrangement: Arrangement? { isShowingPlayer ? nil : content.page?.arrangement }
     var jumps: Jumps? { isShowingPlayer ? nil : content.page?.jumps }
     private var side: NSSplitViewItem!
+    private(set) var edge: SystemEdge!
     var panel: NowPlayingViewController.Panel? { playing?.panel ?? beside.panel }
     /// Where the cover of what plays is on the screen, as long as it is shown.
     var playingFrame: NSRect? { playing?.coverFrame }
@@ -52,6 +53,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         if #available(macOS 26.0, *) { main.automaticallyAdjustsSafeAreaInsets = true }
         split.addSplitViewItem(side)
         split.addSplitViewItem(main)
+        edge = SystemEdge(over: main)
         besideItem.canCollapseFromWindowResize = false
         // The page makes room, and the window stays as it is.
         besideItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
@@ -204,6 +206,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
 
     private func show(_ page: Page) {
         self.page = page
+        edge.height = 0
         content.show(page)
         sidebar.select(page)
         findChanged()
@@ -217,6 +220,8 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     var canGoBack: Bool { isShowingPlayer || !past.isEmpty }
     var canGoForward: Bool { !isShowingPlayer && !future.isEmpty }
     var isSidebarShown: Bool { !side.isCollapsed }
+    func canZoom(_ steps: Int) -> Bool { !isCovered && content.page?.canZoom(steps) == true }
+    func zoom(_ steps: Int) { if canZoom(steps) { content.page?.zoom(steps) } }
     func toggleSidebar() { split.toggleSidebar(nil) }
 
     @objc func back() {

@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         Welcome.showIfNew()
         // Up for a while, so the core it runs on is one it starts with.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CoreFiles.started() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CoreFiles.started(); SignInSheet.tidy(); PictureStore.tidy() }
     }
 
     private func makeWindow() {
@@ -35,13 +35,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.collectionBehavior = .fullScreenPrimary
-        root = RootViewController()
-        window.contentViewController = root
-        window.setContentSize(size)
-        window.toolbar = root.makeToolbar()
-        window.toolbarStyle = .unified
+        // It gets the place it had last time while it is empty, and then is laid out only once.
         window.center()
         window.setFrameAutosaveName("Main")
+        let place = window.frame
+        root = RootViewController()
+        window.contentViewController = root
+        window.toolbar = root.makeToolbar()
+        window.toolbarStyle = .unified
+        window.setFrame(place, display: false)
         behaviour = WindowBehaviour(window)
         behaviour.open()
     }
