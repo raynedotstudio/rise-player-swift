@@ -51,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        window.makeKeyAndOrderFront(nil)
+        if PopOut.shared.isShown { PopOut.shared.giveBack() } else { window.makeKeyAndOrderFront(nil) }
         return true
     }
 

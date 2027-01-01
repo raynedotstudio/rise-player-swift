@@ -230,10 +230,40 @@ final class QueuePanel: NSViewController, NSTableViewDataSource, NSTableViewDele
             let song = all[position], text = "\(song.title) \(song.artist) \(song.album)".lowercased()
             return words.allSatisfy(text.contains)
         }
+        let before = songs.map { $0.paths.first ?? "" }, wasFor = listed
         songs = shown.map { all[$0] }
+        listed = "\(tab) " + words.joined(separator: " ")
         nothing.stringValue = shown.isEmpty ? (words.isEmpty ? tab.nothing : "No songs in the queue match") : ""
-        table.reloadData()
+        wasFor == listed ? change(before) : table.reloadData()
         table.selectRowIndexes(IndexSet(shown.indices.filter { kept.contains(shown[$0]) }), byExtendingSelection: false)
+    }
+
+    /// Which list is shown, and what is looked for in it.
+    private var listed = ""
+
+    /// Rows that come, go or change places do so in sight.
+    private func change(_ before: [String]) {
+        let now = songs.map { $0.paths.first ?? "" }
+        guard Motion.isOn, view.window != nil, !before.isEmpty, max(before.count, now.count) <= 500, before != now, table.numberOfRows == before.count else { return table.reloadData() }
+        let changes = now.difference(from: before)
+        // Another queue is another list.
+        guard changes.count <= 24 else {
+            table.reloadData()
+            return Motion.crossfade(table, seconds: 0.2)
+        }
+        var gone = IndexSet(), new = IndexSet()
+        for change in changes {
+            switch change {
+            case .remove(let place, _, _): gone.insert(place)
+            case .insert(let place, _, _): new.insert(place)
+            }
+        }
+        table.beginUpdates()
+        table.removeRows(at: gone, withAnimation: [.effectFade, .slideUp])
+        table.insertRows(at: new, withAnimation: [.effectFade, .slideDown])
+        table.endUpdates()
+        // Those that stay can have another number by now.
+        table.reloadData(forRowIndexes: IndexSet(now.indices), columnIndexes: IndexSet(integer: 0))
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }

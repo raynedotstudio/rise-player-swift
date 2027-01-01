@@ -154,15 +154,9 @@ final class ExplorePage: ShelvesPage {
         tabs.action = #selector(chooseTab)
         tabs.setAccessibilityLabel("Parts of Explore")
         tabs.setContentCompressionResistancePriority(.init(400), for: .horizontal)
-        let header = pageHeader("Explore", [tabs])
-        let buttons = stack(.horizontal, 8, [signIn, place, services, refresh])
-        buttons.detachesHiddenViews = true
         notice.lineBreakMode = .byTruncatingTail
-        header.add(buttons, notice)
-        activate(buttons.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -24), buttons.topAnchor.constraint(equalTo: header.topAnchor, constant: 8),
-                 notice.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 26), notice.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -24),
-                 notice.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -4))
-        setHeader(header, height: 124)
+        let header = PageHeader("Explore", page: "explore", symbol: "safari", buttons: [tabs], ends: [signIn, place, services, refresh])
+        setHeader(header)
         super.loadView()
         let center = NotificationCenter.default
         for name in [ExploreSource.changed, ConcertPlace.changed] {
@@ -190,6 +184,7 @@ final class ExplorePage: ShelvesPage {
 
     /// The controls, for the services and tabs there are now.
     private func display() {
+        defer { pageHeader?.refresh() }
         shown = source.tabs
         let isOut = source.shown.isEmpty
         tabs.isHidden = isOut || shown.count < 2
@@ -206,6 +201,7 @@ final class ExplorePage: ShelvesPage {
         }
         if isOut {
             notice.stringValue = ""
+            pageHeader?.extra = nil
             isWorking = false
             if hasRead { show([], empty: signedOut()) }
         }
@@ -220,7 +216,7 @@ final class ExplorePage: ShelvesPage {
     @objc private func chooseTab() {
         guard shown.indices.contains(tabs.selectedSegment) else { return }
         Self.open = shown[tabs.selectedSegment].title
-        offset = 0
+        goToTop()
         display()
         load()
     }
@@ -267,7 +263,9 @@ final class ExplorePage: ShelvesPage {
         let words = ExploreSource.words(feed)
         notice.stringValue = words ?? ""
         notice.toolTip = words
+        pageHeader?.extra = words == nil ? nil : notice
         signIn.isHidden = !["signIn", "sessionExpired"].contains(feed.notice ?? "")
+        pageHeader?.refresh()
         show(feed.sections.map { OnlineShelf($0) }, empty: EmptyView("safari", "Nothing here", words ?? "There is nothing to show here right now."))
     }
 

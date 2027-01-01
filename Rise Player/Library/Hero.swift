@@ -24,12 +24,25 @@ final class HeroView: NSView {
     /// Keeps their place while they are in the bar at the top.
     private let place = NSView()
     private var held: [NSLayoutConstraint] = []
+    private let lift = NSView()
     private var video: LoopingCover?
     /// Which services it is on, over a corner of the cover.
     let logos = ServiceLogos()
     /// Told when its picture or title is another one.
     var changed: () -> Void = {}
     var titleText: String { title.stringValue }
+    /// Its picture and its name, which are in the bar at the top while that is shown.
+    var movable: (cover: NSView, name: NSView) { (lift, title.isHidden ? logo : title) }
+    /// Where the name is in the window, by the height of its first line.
+    var nameFrame: NSRect {
+        let name = movable.name
+        var frame = name.convert(name.bounds, to: nil)
+        if name === title, frame.height > 44 {
+            frame.origin.y = frame.maxY - 42
+            frame.size.height = 42
+        }
+        return frame
+    }
     /// How far down the title begins.
     var titleTop: CGFloat {
         let shown: NSView = title.isHidden ? logo : title
@@ -64,7 +77,6 @@ final class HeroView: NSView {
         shadow.shadowBlurRadius = 18
         shadow.shadowOffset = NSSize(width: 0, height: -6)
         shadow.shadowColor = .black.withAlphaComponent(0.35)
-        let lift = NSView()
         lift.wantsLayer = true
         lift.shadow = shadow
         lift.add(cover)

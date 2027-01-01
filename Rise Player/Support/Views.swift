@@ -121,6 +121,16 @@ final class CoverView: NSView {
     private let picture = CALayer()
     private let placeholder = NSImageView()
     private var task: Task<Void, Never>?
+    /// It comes in with a fade when it had to be read first.
+    private func arrive(_ found: NSImage?) {
+        if Motion.isOn, window != nil, found != nil {
+            let fade = CATransition()
+            fade.duration = 0.22
+            picture.add(fade, forKey: kCATransition)
+        }
+        image = found
+    }
+
     private(set) var path: String?
     /// Null follows the setting for covers.
     var corners: CGFloat? { didSet { needsLayout = true } }
@@ -180,7 +190,7 @@ final class CoverView: NSView {
         task = Task { [weak self] in
             let found = await Artwork.shared.picture(for: item)
             guard !Task.isCancelled else { return }
-            self?.image = found
+            self?.arrive(found)
         }
     }
 
@@ -190,25 +200,38 @@ final class CoverView: NSView {
         self.path = path
         task?.cancel()
         task = nil
-        image = path.flatMap { Artwork.shared.ready($0, large: large) }
-        guard let path, image == nil else { return }
+        let ready = path.flatMap { Artwork.shared.ready($0, large: large) }
+        // The cover of the last song stays until that of the next is read, rather than leave a hole between the two.
+        if ready != nil || path == nil || !large || window == nil || image == nil { image = ready }
+        guard let path, ready == nil else { return }
         task = Task { [weak self] in
             let found = await Artwork.shared.picture(for: path, large: large)
             guard !Task.isCancelled, self?.path == path else { return }
             // Asked again it may have one, as a stream says what it looks like once it plays.
             self?.task = nil
-            self?.image = found
+            self?.arrive(found)
         }
     }
 }
 
 /// A borderless button with a symbol, that lights up under the pointer.
 class IconButton: NSButton {
-    private var hovered = false { didSet { needsDisplay = true } }
+    private var hovered = false { didSet { if hovered != oldValue { soften() } } }
     private let side: CGFloat
     private let points: CGFloat
     private var handler: () -> Void
-    var isOn = false { didSet { contentTintColor = isOn ? Theme.accentForWords : tint; needsDisplay = true } }
+    var isOn = false {
+        didSet {
+            contentTintColor = isOn ? Theme.accentForWords : tint
+            isOn == oldValue ? needsDisplay = true : soften()
+        }
+    }
+    private var name = ""
+    /// What it looks like next fades in over what it looks like now.
+    private func soften() {
+        Motion.crossfade(self, seconds: 0.15)
+        needsDisplay = true
+    }
     var tint: NSColor = .labelColor { didSet { contentTintColor = isOn ? Theme.accentForWords : tint } }
 
     init(_ name: String, _ help: String, side: CGFloat = 34, points: CGFloat = 15, action: @escaping () -> Void) {
@@ -230,12 +253,19 @@ class IconButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
 
     func set(_ name: String, _ help: String) {
-        image = symbol(name, points, .medium)
+        if self.name != name {
+            if !self.name.isEmpty { soften() }
+            self.name = name
+            image = symbol(name, points, .medium)
+        }
         toolTip = help
         setAccessibilityLabel(help)
     }
 
-    @objc func pressed() { handler() }
+    @objc func pressed() {
+        Motion.bounce(self)
+        handler()
+    }
     /// What a secondary click on it opens, where that is not the menu of what it is on.
     var secondary: (() -> NSMenu?)?
     override func menu(for event: NSEvent) -> NSMenu? { secondary?() ?? super.menu(for: event) }
@@ -283,12 +313,16 @@ final class PlayButton: NSButton {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-    @objc private func pressed() { Player.shared.togglePause() }
+    @objc private func pressed() {
+        Motion.bounce(self, to: 0.92)
+        Player.shared.togglePause()
+    }
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
 
     private func show(_ playing: Bool) {
+        if image != nil { Motion.crossfade(self, seconds: 0.18) }
         image = symbol(playing ? "pause.fill" : "play.fill", points, .semibold)
         toolTip = playing ? "Pause" : "Play"
         setAccessibilityLabel(toolTip)

@@ -73,7 +73,7 @@ final class Licences: NSViewController {
     }()
 
     static func show() {
-        guard let window = SettingsWindow.window, window.attachedSheet == nil else { return }
+        guard let window = SettingsWindow.host, window.attachedSheet == nil else { return }
         window.contentViewController?.presentAsSheet(Licences())
     }
 

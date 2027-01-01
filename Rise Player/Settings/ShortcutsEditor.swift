@@ -3,7 +3,7 @@ import AppKit
 /// The sheet that shows every shortcut, and changes them.
 final class ShortcutsEditor: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     static func show(over window: NSWindow? = nil) {
-        guard let window = window ?? SettingsWindow.window, window.attachedSheet == nil else { return }
+        guard let window = window ?? SettingsWindow.host, window.attachedSheet == nil else { return }
         window.contentViewController?.presentAsSheet(ShortcutsEditor())
     }
 

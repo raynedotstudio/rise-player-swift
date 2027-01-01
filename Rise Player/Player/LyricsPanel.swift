@@ -15,6 +15,14 @@ final class LyricsPanel: NSViewController {
     private var lines: [LyricsLine] = []
     private var tail: [NSView] = []
     private var active = -2
+    /// What the lines were made for, as they are only made again for something else.
+    private var made = ""
+    private var hasPlace = false
+    /// Follows the song, and gives way to whoever scrolls.
+    private var way: Way!
+    private let soft = CAGradientLayer()
+    private var sized: AnyCancellable?
+    private let window = NSView()
     private var link: CADisplayLink?
     private var isWatching = false
     /// The listener is looking for something, so the page stays where they put it.
@@ -45,14 +53,27 @@ final class LyricsPanel: NSViewController {
         resync.imagePosition = .imageLeading
         resync.target = self
         resync.action = #selector(comeBack)
-        view.add(heading, buttons, scroll, message, again, resync)
+        // Lines come and go at the ends rather than being cut off there.
+        window.wantsLayer = true
+        soft.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        window.layer?.mask = soft
+        window.add(scroll)
+        scroll.fill(window)
+        scroll.contentView.postsFrameChangedNotifications = true
+        sized = NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: scroll.contentView).sink { [weak self] _ in MainActor.assumeIsolated { self?.fit() } }
+        way = Way(pull: 9, step: { [weak self] y in
+            guard let clip = self?.scroll.contentView else { return }
+            clip.setBoundsOrigin(NSPoint(x: 0, y: y))
+        }, done: { [weak self] _ in if let scroll = self?.scroll { scroll.reflectScrolledClipView(scroll.contentView) } })
+        way.near = 0.3
+        view.add(heading, buttons, window, message, again, resync)
         message.maximumNumberOfLines = 0
         message.lineBreakMode = .byWordWrapping
         message.alignment = .center
         activate(heading.topAnchor.constraint(equalTo: view.topAnchor, constant: 4), heading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
                  buttons.centerYAnchor.constraint(equalTo: heading.centerYAnchor), buttons.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-                 scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 12), scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                 scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                 window.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 6), window.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                 window.trailingAnchor.constraint(equalTo: view.trailingAnchor), window.bottomAnchor.constraint(equalTo: view.bottomAnchor),
                  message.centerXAnchor.constraint(equalTo: view.centerXAnchor), message.centerYAnchor.constraint(equalTo: view.centerYAnchor),
                  message.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
                  again.topAnchor.constraint(equalTo: message.bottomAnchor, constant: 12), again.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -60,7 +81,7 @@ final class LyricsPanel: NSViewController {
         NotificationCenter.default.publisher(for: NSScrollView.willStartLiveScrollNotification, object: scroll).sink { [weak self] _ in self?.browse() }.store(in: &follow)
         NotificationCenter.default.publisher(for: NSScrollView.didEndLiveScrollNotification, object: scroll).sink { [weak self] _ in self?.browse() }.store(in: &follow)
         lyrics.$version.receive(on: RunLoop.main).sink { [weak self] _ in self?.show() }.store(in: &follow)
-        lyrics.$credits.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.show() }.store(in: &follow)
+        lyrics.$credits.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.showEnding() }.store(in: &follow)
         lyrics.$isLooking.receive(on: RunLoop.main).sink { [weak self] _ in self?.say() }.store(in: &follow)
         NotificationCenter.default.publisher(for: .settingChanged).receive(on: RunLoop.main).sink { [weak self] note in
             if note.object as? String == "Player.SidebarPinned" { self?.showPin() }
@@ -94,23 +115,46 @@ final class LyricsPanel: NSViewController {
         if isWatching { isWatching = false; lyrics.leave() }
     }
 
+    private var saying: DispatchWorkItem?
+
+    /// Most lyrics are there at once, so it only says that it looks for them when that takes a while.
     private func say() {
-        let hasNone = lyrics.sheet == nil
-        message.stringValue = lyrics.isLooking && hasNone ? "Searching for lyrics…" : hasNone ? "No lyrics found." : ""
-        again.isHidden = !hasNone || lyrics.isLooking
+        saying?.cancel()
+        let hasNone = lyrics.sheet == nil, isLooking = lyrics.isLooking
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let text = isLooking && hasNone ? "Searching for lyrics…" : hasNone ? "No lyrics found." : ""
+                if self.message.stringValue != text { Motion.crossfade(self.message) }
+                self.message.stringValue = text
+                self.again.isHidden = !hasNone || isLooking
+            }
+        }
+        saying = work
+        if hasNone { DispatchQueue.main.asyncAfter(deadline: .now() + (isLooking ? 0.5 : 0.15), execute: work) } else { work.perform() }
     }
+
+    private var alignment: NSTextAlignment { ["center": .center, "right": .right][(lyrics.settings["textAlignment"] as? String ?? "").lowercased()] ?? .left }
 
     private func show() {
         let sheet = lyrics.sheet, settings = lyrics.settings
+        let isTimed = sheet?.isTimed ?? false, size = lyrics.number("fontSize") > 0 ? lyrics.number("fontSize") : 24
+        let words = settings["wordSync"] as? Bool ?? true, family = settings["fontFamily"] as? String ?? "", weight = settings["fontWeight"] as? String ?? ""
+        let song = player.now?.path ?? ""
+        let wanted = ["\(song)", sheet.map { "\($0.rows.count) \($0.text) \($0.rows.first?.startMs ?? 0)" } ?? "", "\(size) \(words) \(family) \(weight) \(alignment.rawValue)"].joined(separator: "\n")
+        say()
+        if wanted == made {
+            // The offset, the gaps or how the others look: the lines stay, and so does the listener's place among them.
+            active = -2
+            arrange()
+            return stepNow(animated: false)
+        }
+        made = wanted
+        if view.window != nil { Motion.crossfade(window, seconds: 0.3) }
         lines.forEach { $0.removeFromSuperview() }
-        tail.forEach { $0.removeFromSuperview() }
         active = -2
         isBrowsing = false
-        let size = lyrics.number("fontSize") > 0 ? lyrics.number("fontSize") : 24
-        let words = settings["wordSync"] as? Bool ?? true
-        let alignment: NSTextAlignment = ["center": .center, "right": .right][(settings["textAlignment"] as? String ?? "").lowercased()] ?? .left
-        let isTimed = sheet?.isTimed ?? false
-        let font = Self.font(settings["fontFamily"] as? String ?? "", settings["fontWeight"] as? String ?? "", isTimed ? size : min(size, 20))
+        let font = Self.font(family, weight, isTimed ? size : min(size, 20)), alignment = alignment
         lines = (sheet?.rows ?? []).map { row in
             let line = LyricsLine(row, font: font, alignment: alignment, timed: isTimed, byWord: words)
             line.pressed = { [weak self] in
@@ -125,11 +169,19 @@ final class LyricsPanel: NSViewController {
             column.addSubview(line)
             return line
         }
-        tail = sheet == nil ? [] : ending(sheet!, alignment)
+        hasPlace = false
+        showEnding()
+        // They open where the song is, without the way there.
+        if !isTimed { way.jump(to: 0) }
+        stepNow(animated: false)
+    }
+
+    /// The credits come later than the words, which stay as they are.
+    private func showEnding() {
+        tail.forEach { $0.removeFromSuperview() }
+        tail = lyrics.sheet.map { ending($0, alignment) } ?? []
         tail.forEach(column.addSubview)
-        say()
         arrange()
-        scroll.contentView.scroll(to: .zero)
     }
 
     /// Weights as the core names them, from the families of this Mac.
@@ -185,31 +237,49 @@ final class LyricsPanel: NSViewController {
         column.frame = NSRect(x: 0, y: 0, width: width, height: max(y + (lyrics.sheet?.isTimed == true ? scroll.bounds.height / 3 : 24), scroll.contentView.bounds.height))
     }
 
-    private var laidOut = CGFloat(0)
+    private var laidOut = NSSize.zero
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        guard laidOut != scroll.contentView.bounds.width else { return }
-        laidOut = scroll.contentView.bounds.width
+        fit()
+    }
+
+    /// The words are only given their size after the view around them.
+    private func fit() {
+        let size = scroll.contentView.bounds.size
+        guard laidOut != size else { return }
+        laidOut = size
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        soft.frame = window.bounds
+        let edge = min(28 / max(window.bounds.height, 1), 0.2)
+        soft.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
+        CATransaction.commit()
         arrange()
+        // Lines that broke otherwise are not where they were.
+        if !isBrowsing, active >= 0 { go(to: active, animated: false) } else { stepNow(animated: false) }
     }
 
     // MARK: Following
 
-    @objc private func step() {
-        guard lyrics.sheet?.isTimed == true else { return }
+    @objc private func step() { stepNow(animated: hasPlace) }
+
+    private func stepNow(animated: Bool) {
+        guard lyrics.sheet?.isTimed == true, scroll.contentView.bounds.height > 0, !lines.isEmpty else { return }
         let now = player.clock.now(offset: lyrics.offset)
         let line = Int(now.line)
         if line != active {
             active = line
             let fades = lyrics.settings["fadeInactiveLines"] as? Bool ?? true
-            for (index, view) in lines.enumerated() { view.set(index == line ? .sung : index < line ? .past : .coming, fades: fades) }
-            if !isBrowsing { go(to: line) }
+            for (index, view) in lines.enumerated() { view.set(index == line ? .sung : index < line ? .past : .coming, fades: fades, animated: animated) }
+            if !isBrowsing { go(to: line, animated: animated) }
+            hasPlace = true
         }
         if lines.indices.contains(line) { lines[line].sing(now.position_ms) }
     }
 
     private func browse() {
+        way.stop()
         isBrowsing = true
         browsing?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.comeBack() } }
@@ -218,19 +288,18 @@ final class LyricsPanel: NSViewController {
     }
 
     @objc private func comeBack() {
+        browsing?.cancel()
         isBrowsing = false
         go(to: active)
     }
 
-    private func go(to line: Int) {
-        guard lines.indices.contains(line) else { return }
-        let most = max(column.frame.height - scroll.contentView.bounds.height, 0)
-        let to = NSPoint(x: 0, y: min(max(lines[line].frame.midY - scroll.contentView.bounds.height * 0.4, 0), most))
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Motion.isOn ? 0.45 : 0
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            scroll.contentView.animator().setBoundsOrigin(to)
-        } completionHandler: { [scroll] in MainActor.assumeIsolated { scroll.reflectScrolledClipView(scroll.contentView) } }
+    private func go(to line: Int, animated: Bool = true) {
+        let height = scroll.contentView.bounds.height, most = max(column.frame.height - height, 0)
+        guard line < 0 || lines.indices.contains(line) else { return }
+        let to = line < 0 ? 0 : min(max(lines[line].frame.midY - height * 0.4, 0), most)
+        if !way.isMoving { way.set(scroll.contentView.bounds.minY) }
+        // Far away it goes there at once, as the lines on the way could not be read.
+        way.go(to: to, in: view, animated: animated && abs(to - scroll.contentView.bounds.minY) < height * 2)
     }
 
     private func customise() {
@@ -300,7 +369,10 @@ private final class LyricsLine: NSView {
     private let words: [LyricsSheet.Word]
     private let style: [NSAttributedString.Key: Any]
     private let isTimed: Bool
-    private var sungWords = -1
+    /// How far the words are, each from 0 to 8 so that it is not drawn again for nothing.
+    private var sung: [Int] = []
+    private var isBright: Bool?
+    private var state: State?
     var pressed: () -> Void = {}
     var copy: () -> Void = {}
 
@@ -314,7 +386,8 @@ private final class LyricsLine: NSView {
         super.init(frame: .zero)
         field.isSelectable = false
         addSubview(field)
-        paint(timed ? 0 : .max)
+        wantsLayer = true
+        paint(bright: !timed)
         setAccessibilityElement(true)
         setAccessibilityRole(timed ? .button : .staticText)
         setAccessibilityLabel(row.kind == "interlude" ? "Instrumental" : text)
@@ -334,32 +407,44 @@ private final class LyricsLine: NSView {
         field.frame = bounds
     }
 
-    /// Colours as many of the words as have been sung.
-    private func paint(_ sung: Int) {
-        guard sung != sungWords else { return }
-        sungWords = sung
-        let strong = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let bright = NSColor.labelColor, dim = Theme.ink(strong ? 0.65 : 0.4)
-        let line = NSMutableAttributedString()
-        if words.isEmpty || sung == .max || sung == 0 {
-            line.append(NSAttributedString(string: text, attributes: style.merging([.foregroundColor: sung == 0 ? dim : bright]) { $1 }))
-        } else {
+    private var colours: (bright: NSColor, dim: NSColor) {
+        (.labelColor, Theme.ink(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.65 : 0.4))
+    }
+
+    /// All of it in one colour.
+    private func paint(bright: Bool) {
+        guard isBright != bright else { return }
+        isBright = bright
+        sung = []
+        field.attributedStringValue = NSAttributedString(string: text, attributes: style.merging([.foregroundColor: bright ? colours.bright : colours.dim]) { $1 })
+    }
+
+    func set(_ state: State, fades: Bool, animated: Bool) {
+        let isBright = state == .sung ? words.isEmpty : !fades
+        if animated, self.state != state, self.isBright != isBright { Motion.crossfade(field, seconds: 0.35) }
+        self.state = state
+        paint(bright: isBright)
+        let level: CGFloat = state == .past && fades ? 0.75 : 1
+        guard alphaValue != level else { return }
+        if animated { Motion.run(0.35, { animator().alphaValue = level }) } else { alphaValue = level }
+    }
+
+    /// Each word lights up over the time it is sung, or over a part of it when it is long.
+    func sing(_ ms: Double) {
+        guard !words.isEmpty else { return }
+        let now = words.map { word in Int((Motion.part(ms, word.startMs, word.startMs + min(max(word.endMs - word.startMs, 120), 450)) * 8).rounded()) }
+        guard now != sung else { return }
+        sung = now
+        isBright = nil
+        let line = NSMutableAttributedString(), colours = colours
+        effectiveAppearance.performAsCurrentDrawingAppearance {
             for (index, word) in words.enumerated() {
                 let end = word.endsWord && index < words.count - 1 && !word.text.hasSuffix(" ") ? " " : ""
-                line.append(NSAttributedString(string: word.text + end, attributes: style.merging([.foregroundColor: index < sung ? bright : dim]) { $1 }))
+                let colour = now[index] == 0 ? colours.dim : now[index] == 8 ? colours.bright : colours.bright.withAlphaComponent(0.4 + 0.45 * CGFloat(now[index]) / 8)
+                line.append(NSAttributedString(string: word.text + end, attributes: style.merging([.foregroundColor: colour]) { $1 }))
             }
         }
         field.attributedStringValue = line
-    }
-
-    func set(_ state: State, fades: Bool) {
-        paint(state == .sung ? (words.isEmpty ? .max : 0) : fades ? 0 : .max)
-        alphaValue = state == .past && fades ? 0.75 : 1
-    }
-
-    func sing(_ ms: Double) {
-        guard !words.isEmpty else { return }
-        paint(words.filter { $0.startMs <= ms }.count)
     }
 
     override func mouseDown(with event: NSEvent) {}

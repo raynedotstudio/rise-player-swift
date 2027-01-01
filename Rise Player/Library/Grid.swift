@@ -215,7 +215,18 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
         grid.selectionIndexPaths = paths
     }
 
+    private var lastLayout: CardLayout?
+
     private func showFlow(_ wanted: Bool, _ sections: [GridSection]) {
+        // Another layout fades in, and the covers of Cover Flow under it out.
+        if let arrangement, let last = lastLayout, last != arrangement.layout {
+            Motion.appear(scroll, seconds: 0.25)
+            if let flow, !wanted, let picture = flow.still() {
+                view.addSubview(picture, positioned: .above, relativeTo: scroll)
+                Motion.run(0.18, { picture.animator().alphaValue = 0 }, then: { picture.removeFromSuperview() })
+            }
+        }
+        lastLayout = arrangement?.layout
         guard wanted, let arrangement else {
             flow?.leave()
             flow = nil
@@ -228,7 +239,10 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
             activate(made.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), made.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
                      made.topAnchor.constraint(equalTo: view.topAnchor, constant: 96), made.bottomAnchor.constraint(equalTo: view.bottomAnchor))
             self.flow = made
-            DispatchQueue.main.async { [weak made] in made?.takeFocus() }
+            DispatchQueue.main.async { [weak made] in
+                made?.takeFocus()
+                made.map { Motion.appear($0, seconds: 0.25) }
+            }
             return made
         }()
         flow.bottomInset = bottomInset
@@ -419,7 +433,7 @@ final class Card: NSView, NSDraggingSource {
     private var item: GridItem?
     private var section = GridSection(title: nil, style: .card, items: [])
     private var pressed: NSPoint?
-    private var hovered = false { didSet { showHover() } }
+    private var hovered = false { didSet { showHover(softly: true) } }
     var isChosen = false { didSet { if isChosen != oldValue { showHover() } } }
     var choose: (() -> Void)?
     var menuFor: (() -> NSMenu?)?
@@ -563,13 +577,21 @@ final class Card: NSView, NSDraggingSource {
         if item?.logo != nil { writeLogo() }
     }
 
-    private func showHover() {
-        playGlass.isHidden = !hovered || item?.play == nil
+    private func showHover(softly: Bool = false) {
+        let plays = hovered && item?.play != nil
+        if softly { Motion.show(playGlass, plays) } else { playGlass.isHidden = !plays; playGlass.alphaValue = 1 }
+        let old = layer?.backgroundColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let fill: NSColor? = isChosen ? .controlAccentColor.withAlphaComponent(0.28) : hovered && isTile ? .labelColor.withAlphaComponent(0.07)
                 : section.style == .top ? .labelColor.withAlphaComponent(0.045) : nil
             layer?.backgroundColor = fill?.cgColor
             layer?.borderColor = NSColor.controlAccentColor.cgColor
+        }
+        if softly, Motion.isOn, old != layer?.backgroundColor {
+            let fade = CABasicAnimation(keyPath: "backgroundColor")
+            fade.fromValue = old ?? NSColor.clear.cgColor
+            fade.duration = 0.15
+            layer?.add(fade, forKey: "hover")
         }
         layer?.borderWidth = isChosen ? 2 : 0
         setAccessibilitySelected(isChosen)
@@ -580,7 +602,7 @@ final class Card: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         pressed = event.locationInWindow
-        alphaValue = 0.75
+        Motion.run(0.08, { animator().alphaValue = 0.75 })
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -602,11 +624,13 @@ final class Card: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 
     override func mouseUp(with event: NSEvent) {
-        alphaValue = 1
+        Motion.run(0.15, { animator().alphaValue = 1 })
         guard pressed != nil else { return }
         pressed = nil
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift), let choose { choose() } else { item?.open() }
+        if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift), let choose { return choose() }
+        CardFlight.leave(cover.isHidden ? nil : cover.image, cover.convert(cover.bounds, to: nil), corners: cover.isRound ? cover.bounds.width / 2 : Theme.coverCorners(cover.bounds.width))
+        item?.open()
     }
 
     override func accessibilityPerformPress() -> Bool { item?.open(); return true }

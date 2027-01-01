@@ -47,6 +47,8 @@ final class StickyBar: NSView {
     private let cover = CoverView()
     private let title = label("", 20, .bold)
     private let logo = NSImageView()
+    /// The name, as words or as the logo.
+    private let words = NSView()
     private var behind: NSLayoutConstraint?
     private var watching: Any?
     private weak var scroll: NSScrollView?
@@ -78,8 +80,9 @@ final class StickyBar: NSView {
         title.setAccessibilityRole(.init(rawValue: "AXHeading"))
         logo.imageScaling = .scaleProportionallyUpOrDown
         logo.setAccessibilityElement(false)
-        for view in [back, line, cover, title, logo] { addSubview(view) }
-        alphaValue = 0
+        for view in [title, logo] { words.addSubview(view) }
+        for view in [back, line, cover, words] { addSubview(view) }
+        for view in [back, line, cover, words] { view.alphaValue = 0 }
         isHidden = true
         hero.changed = { [weak self] in self?.mirror() }
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -109,10 +112,14 @@ final class StickyBar: NSView {
         show(offset > max(hero.titleTop - 58, 40))
     }
 
+    /// The picture, the name and the buttons are one of each, which go between the hero and the bar.
     private func show(_ wanted: Bool) {
         guard wanted != isShown else { return }
         isShown = wanted
-        let buttons = hero.buttons
+        let buttons = hero.buttons, each = buttons.arrangedSubviews.filter { !$0.isHidden }
+        let from = wanted ? hero.movable.cover.convert(hero.movable.cover.bounds, to: nil) : cover.convert(cover.bounds, to: nil)
+        let name = wanted ? hero.nameFrame : title.convert(title.bounds, to: nil)
+        let were = each.map { $0.convert($0.bounds, to: nil) }
         if wanted {
             mirror()
             isHidden = false
@@ -122,17 +129,20 @@ final class StickyBar: NSView {
         } else {
             hero.holdsButtons = true
         }
+        for view in [cover, words] { view.alphaValue = wanted ? 1 : 0 }
+        for view in [hero.movable.cover, hero.movable.name] { view.alphaValue = wanted ? 0 : 1 }
         needsLayout = true
         layoutSubtreeIfNeeded()
-        let done = { [weak self] in if self?.isShown == false { self?.isHidden = true } }
-        guard Motion.isOn, window != nil else {
-            alphaValue = wanted ? 1 : 0
-            return done()
+        if !wanted { hero.layoutSubtreeIfNeeded() }
+        buttons.layoutSubtreeIfNeeded()
+        if window != nil {
+            Motion.glide(wanted ? cover : hero.movable.cover, from: from, scaled: true)
+            Motion.glide(wanted ? words : hero.movable.name, from: name, scaled: true)
+            for (button, was) in zip(each, were) { Motion.glide(button, from: was) }
         }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
-            animator().alphaValue = wanted ? 1 : 0
-        } completionHandler: { MainActor.assumeIsolated { done() } }
+        Motion.run(window == nil ? 0 : 0.2, {
+            for view in [back, line] as [NSView] { view.animator().alphaValue = wanted ? 1 : 0 }
+        }, then: { [weak self] in if self?.isShown == false { self?.isHidden = true } })
     }
 
     private func mirror() {
@@ -154,13 +164,19 @@ final class StickyBar: NSView {
         let start: CGFloat = 70, room = bounds.width - start - 24
         var wanted = ceil(title.intrinsicContentSize.width) + 4
         if let size = logo.image?.size, size.height > 0 { wanted = ceil(size.width * min(32 / size.height, 200 / size.width)) }
-        defer { logo.frame = NSRect(x: title.frame.minX, y: 56, width: title.frame.width, height: 32) }
-        guard isShown else { return title.frame = NSRect(x: start, y: 59, width: max(min(wanted, room), 40), height: 26) }
+        func put(_ width: CGFloat) {
+            words.frame = NSRect(x: start, y: 56, width: width, height: 32)
+            title.frame = NSRect(x: 0, y: 3, width: width, height: 26)
+            logo.frame = words.bounds
+        }
+        guard isShown else { return put(max(min(wanted, room), 40)) }
         // The title goes first, down to a third of the line. Then the buttons lose their words.
         let buttons = hero.buttons
         buttons.fit(room - min(wanted, max(room / 3, 120)) - 20)
         let width = min(ceil(buttons.fittingSize.width), room - 60)
-        buttons.frame = NSRect(x: bounds.width - 24 - width, y: 58, width: width, height: 28)
-        title.frame = NSRect(x: start, y: 59, width: max(min(wanted, buttons.frame.minX - start - 16), 40), height: 26)
+        let name = max(min(wanted, room - width - 20), 40)
+        put(name)
+        // They are what can be done with it, so they stay at the start of the line as they are in the hero.
+        buttons.frame = NSRect(x: start + name + 20, y: 58, width: width, height: 28)
     }
 }

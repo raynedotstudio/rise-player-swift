@@ -64,7 +64,11 @@ final class MediaBar: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private var shown: String?
+
     private func show(_ now: NowPlaying) {
+        if let shown, shown != now.path { [title, artist].forEach { Motion.crossfade($0, seconds: 0.25) } }
+        shown = now.path
         title.stringValue = now.title
         artist.stringValue = now.artistAlbum
         artist.isHidden = now.artistAlbum.isEmpty
@@ -85,6 +89,9 @@ final class MediaBar: NSView {
         elsewhere.stringValue = device.map { (artist.isHidden ? "" : "  •  ") + "Playing on \($0)" } ?? ""
         elsewhere.textColor = Theme.accentForWords
     }
+
+    /// Its picture, for the one that flies to Now Playing and back.
+    var flight: (view: NSView, image: NSImage?, frame: NSRect) { (cover, cover.shownImage, cover.convert(cover.bounds, to: nil)) }
 
     // MARK: The picture
 
@@ -194,6 +201,7 @@ private final class BarCover: AreaButton {
     private var isHovered = false { didSet { dress() } }
     private var follow: Set<AnyCancellable> = []
     var reshaped: () -> Void = {}
+    var shownImage: NSImage? { picture.image }
     var pictureSize: NSSize { picture.image?.size ?? .zero }
 
     init() {
@@ -224,7 +232,7 @@ private final class BarCover: AreaButton {
         let isBusy = Player.shared.isBusy
         picture.alphaValue = isBusy ? 0.6 : 1
         isBusy ? spinner.startAnimation(nil) : spinner.stopAnimation(nil)
-        sign.isHidden = !isHovered || isBusy
+        Motion.show(sign, isHovered && !isBusy)
     }
 
     func show(_ now: NowPlaying) {

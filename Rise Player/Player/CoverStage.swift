@@ -20,6 +20,15 @@ final class CoverStage: NSView {
     private var follow: Set<AnyCancellable> = []
 
     var coverFrame: NSRect { lift.frame }
+    var picture: NSView { lift }
+    var image: NSImage? { cover.image }
+
+    func fade(words level: CGFloat, glow light: CGFloat) {
+        words.alphaValue = level
+        glow.alphaValue = light
+    }
+
+    private var shown: String?
 
     init() {
         words = stack(.vertical, 6, [heading, artist, album])
@@ -70,7 +79,14 @@ final class CoverStage: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The next song comes in from the side it is on in the queue.
     func show(_ now: NowPlaying) {
+        if let shown, shown != now.path, window != nil {
+            let isBack = Player.shared.queue.upNext.contains { Player.shared.queue.files[$0] == shown }
+            let by = CGVector(dx: isBack ? -28 : 28, dy: 0)
+            [lift, words].forEach { Motion.slideIn($0, by: by, seconds: 0.32) }
+        }
+        shown = now.path
         heading.stringValue = now.title
         Self.set(artist, now.artist, 17, Theme.accentForWords)
         artist.isHidden = now.artist.isEmpty || !settings.bool("Look.PlayingArtist")

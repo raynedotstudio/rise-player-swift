@@ -266,6 +266,22 @@ final class OnlinePlayback {
         return (Int(screen.frame.width * screen.backingScaleFactor), Int(screen.frame.height * screen.backingScaleFactor))
     }
 
+    /// Has a song looked up that nobody here knows the name of. Its service's player says it too, but only once it plays.
+    func findName(_ path: String) {
+        guard Streaming.isOn, Core.source(of: path).spotify else { return }
+        Task {
+            // Spotify does not answer every time.
+            for pause in [0, 1, 3, 6] {
+                try? await Task.sleep(for: .seconds(pause))
+                guard player.now?.path == path, player.isUnnamed else { return }
+                guard let song = await streaming.ask(SongNames.Details.self, "spotify.details", ["path": path]), !song.title.isEmpty else { continue }
+                guard player.now?.path == path, player.isUnnamed else { return }
+                if let picture = song.artworkUrl { OnlineArtwork.note(picture, for: path) }
+                return player.retitle(path, title: song.title, artist: song.artist, album: song.album)
+            }
+        }
+    }
+
     /// What a stream calls itself, once it plays.
     func name(_ path: String) {
         guard Core.source(of: path).stream else { return }

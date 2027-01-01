@@ -3,7 +3,7 @@ import AppKit
 /// The Settings window: panes down the side, as in System Settings, with a search over all of them.
 @MainActor
 enum SettingsWindow {
-    private static let lastPane = "Settings.LastPane"
+    static let lastPane = "Settings.LastPane"
     private(set) static var window: NSWindow?
     private static var split: SettingsSplit?
 
@@ -38,6 +38,9 @@ enum SettingsWindow {
         window = made
         return made
     }
+
+    /// Where a question about the settings is asked: over their window, or over the one with them at its side.
+    static var host: NSWindow? { window?.isVisible == true ? window : RootViewController.current?.view.window ?? window }
 
     static func open(_ pane: SettingsPane, row: String? = nil) { split?.show(pane, row: row) }
     static func remember(_ pane: SettingsPane) { Settings.shared.set(lastPane, pane.rawValue) }

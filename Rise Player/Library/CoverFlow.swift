@@ -77,6 +77,8 @@ final class CoverFlow: NSView, NSDraggingSource {
     private var wanted = 0.0
     private var speed = 0.0
     private var link: CADisplayLink?
+    /// For while the window is not on a screen, as in `Way`.
+    private var other: Timer?
     private var last = 0.0
     private(set) var current = -1
     private var cover = CGSize(width: 200, height: 200)
@@ -98,6 +100,8 @@ final class CoverFlow: NSView, NSDraggingSource {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
+        // The cover that faces the listener is the one the keys are about.
+        focusRingType = .none
         glass.cornerRadius = 20
         glass.show(play)
         glass.isHidden = true
@@ -113,11 +117,6 @@ final class CoverFlow: NSView, NSDraggingSource {
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    override var focusRingMaskBounds: NSRect { middleFrame }
-    override func drawFocusRingMask() {
-        let corners = isRound ? cover.width / 2 : Theme.coverCorners(cover.width)
-        NSBezierPath(roundedRect: middleFrame, xRadius: corners, yRadius: corners).fill()
-    }
 
     private var middleFrame: NSRect { NSRect(x: bounds.midX - cover.width / 2, y: floor, width: cover.width, height: cover.height) }
     private var chosen: Int { items.isEmpty ? -1 : min(max(Int(wanted.rounded()), 0), items.count - 1) }
@@ -181,18 +180,26 @@ final class CoverFlow: NSView, NSDraggingSource {
         }
         guard link == nil else { return }
         last = CACurrentMediaTime()
-        link = displayLink(target: self, selector: #selector(frame(_:)))
+        link = displayLink(target: self, selector: #selector(step))
         link?.add(to: .main, forMode: .common)
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, CACurrentMediaTime() - self.last > 0.045 { self.frame() } }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        other = timer
     }
 
     func go(to index: Int) { go(Double(index)) }
 
     private func stop() {
         link?.invalidate()
-        link = nil
+        other?.invalidate()
+        (link, other) = (nil, nil)
     }
 
-    @objc private func frame(_ link: CADisplayLink) {
+    @objc private func step() { frame() }
+
+    private func frame() {
         // After a frame that took long, it goes on from where it was rather than leaping ahead.
         let now = CACurrentMediaTime()
         let seconds = min(now - last, 0.05)
@@ -331,7 +338,7 @@ final class CoverFlow: NSView, NSDraggingSource {
 
     private func showPlay() {
         let show = isOver && link == nil && !isDragging && item?.play != nil
-        if glass.isHidden == show { glass.isHidden = !show }
+        Motion.show(glass, show)
     }
 
     // MARK: Using it
@@ -475,6 +482,9 @@ final class FlowView: NSView {
     private var below: PageViewController?
     private var belowIs: Page?
     private var stay: Timer?
+    /// Its page is not that of the cover in the middle, and is on its way out.
+    private var isPassing = false
+    private var share: CGFloat = 0.5
 
     var bottomInset: CGFloat = 0 { didSet { if bottomInset != oldValue { needsLayout = true } } }
 
@@ -492,6 +502,30 @@ final class FlowView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
+
+    /// The keys that go along the covers do so wherever the focus is, unless something else has a use for them: words that are
+    /// written, a control, or the page below.
+    func take(_ event: NSEvent) -> Bool {
+        guard [123, 124, 125, 126, 115, 119, 116, 121].contains(event.keyCode), event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              window != nil, !isHiddenOrHasHiddenAncestor, covers.items.count > 1 else { return false }
+        if let focus = window?.firstResponder as? NSView, focus !== covers {
+            if focus is NSText || focus is NSControl || focus is NSCollectionView || focus is SeekBar { return false }
+            if let below, focus.isDescendant(of: below.view) { return false }
+        }
+        covers.keyDown(with: event)
+        return true
+    }
+
+    /// What it looks like now, for that to fade away.
+    func still() -> NSView? {
+        guard Motion.isOn, window != nil, bounds.width > 0, let picture = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+        cacheDisplay(in: bounds, to: picture)
+        let image = NSImage(size: bounds.size)
+        image.addRepresentation(picture)
+        let made = NSImageView(image: image)
+        made.frame = frame
+        return made
+    }
 
     func takeFocus() {
         guard let window, !(window.firstResponder is NSText) else { return }
@@ -515,6 +549,7 @@ final class FlowView: NSView {
         group.isHidden = firsts.isEmpty
         title.isHidden = sections.first?.showsTitle == false
         wantsPage = arrangement.showsFlowPage
+        share = [.small: 0.42, .large: 0.6][arrangement.size] ?? 0.5
         bar.maxValue = Double(max(items.count - 1, 1))
         bar.isHidden = items.count < 2
         let style = sections.first?.style ?? .card
@@ -537,6 +572,8 @@ final class FlowView: NSView {
         // Covers that are only passed do not have their pages made.
         stay?.invalidate()
         guard wantsPage else { return }
+        // The one there is goes once another cover is in the middle, and comes back when that is passed only.
+        pass(item.page != belowIs)
         stay = .scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self else { return timer.invalidate() }
@@ -549,23 +586,36 @@ final class FlowView: NSView {
 
     private var hasRoom: Bool { bounds.height - bottomInset >= 420 }
 
+    private static let fades = 0.14
+
+    /// Fades it out, where it can no longer be used, or in again.
+    private func pass(_ isIt: Bool) {
+        guard let page = below?.view, isPassing != isIt else { return }
+        isPassing = isIt
+        Motion.run(Self.fades, { page.animator().alphaValue = isIt ? 0 : 1 })
+    }
+
     private func showPage() {
         guard wantsPage, hasRoom, let page = covers.item?.page, let owner else { return dropPage() }
-        guard page != belowIs else { return }
-        dropPage()
+        guard page != belowIs else { return pass(false) }
+        // The last one stays under the next until that is drawn.
+        let old = below
         let made = ContentViewController.make(page)
         below = made
         belowIs = page
+        isPassing = false
         owner.addChild(made)
+        made.view.translatesAutoresizingMaskIntoConstraints = true
+        made.view.frame = pageFrame
         addSubview(made.view)
         made.bottomInset = bottomInset
-        needsLayout = true
-        layoutSubtreeIfNeeded()
+        made.view.layoutSubtreeIfNeeded()
         made.reload()
-        if Motion.isOn {
-            made.view.alphaValue = 0
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.14; made.view.animator().alphaValue = 1 }
-        }
+        old?.removeFromParent()
+        guard Motion.isOn else { return old?.view.removeFromSuperview() ?? () }
+        Motion.slideIn(made.view, by: CGVector(dx: 0, dy: 10), seconds: 0.2)
+        guard let old else { return }
+        Motion.run(Self.fades, { old.view.animator().alphaValue = 0 }, then: { old.view.removeFromSuperview() })
     }
 
     private func dropPage() {
@@ -573,14 +623,18 @@ final class FlowView: NSView {
         below?.removeFromParent()
         below = nil
         belowIs = nil
+        isPassing = false
     }
+
+    private var pageFrame = NSRect.zero
 
     override func layout() {
         super.layout()
         let room = bounds.height - bottomInset
         let split = wantsPage && hasRoom
-        if !split { dropPage() } else if below == nil, !covers.isMoving, !covers.items.isEmpty { DispatchQueue.main.async { [weak self] in self?.showPage() } }
-        let top = split ? min(room * 0.52, room - 190).rounded() : room
+        let top = split ? min(room * share, room - 190).rounded() : room
+        pageFrame = NSRect(x: 0, y: top + 1, width: bounds.width, height: max(bounds.height - top - 1, 0))
+        if !split { dropPage() } else if below == nil, !covers.isMoving, !covers.items.isEmpty { DispatchQueue.main.async { [weak self] in if self?.below == nil { self?.showPage() } } }
         let words: CGFloat = 92
         let above: CGFloat = group.isHidden ? 0 : 24
         group.frame = NSRect(x: 24, y: 2, width: bounds.width - 48, height: 20)
@@ -595,7 +649,6 @@ final class FlowView: NSView {
         bar.frame = NSRect(x: (bounds.width - width) / 2, y: min(y + 4, top - 22), width: width, height: 18)
         line.isHidden = !split
         line.frame = NSRect(x: 0, y: top, width: bounds.width, height: 1)
-        below?.view.translatesAutoresizingMaskIntoConstraints = true
-        below?.view.frame = NSRect(x: 0, y: top + 1, width: bounds.width, height: max(bounds.height - top - 1, 0))
+        if let page = below?.view, page.frame != pageFrame { page.frame = pageFrame }
     }
 }

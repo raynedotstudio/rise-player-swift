@@ -285,6 +285,8 @@ enum Shortcuts {
             return true
         }
         if let root = RootViewController.current, window === root.view.window, !(focus is NSText), root.pressed(event) { return true }
+        // Cover Flow is gone through with the keys that otherwise seek and change the volume.
+        if let root = RootViewController.current, window === root.view.window, root.flowTakes(event) { return true }
         guard let key = key(event) else { return false }
         let hasCommand = event.modifierFlags.contains(.command)
         let isArrow = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow].contains(code)

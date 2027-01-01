@@ -205,7 +205,7 @@ final class OnlineMorePage: ShelvesPage {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        setHeader(pageHeader(name, []), height: 56)
+        setHeader(PageHeader(name, buttons: []))
         super.loadView()
     }
 

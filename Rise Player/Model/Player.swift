@@ -217,7 +217,11 @@ final class Player {
         // The next one tells its own.
         videoSize = .zero
         showPicture(of: path)
+        if isUnnamed { online.findName(path) }
     }
+
+    /// It is called after its service, for want of its own name.
+    var isUnnamed: Bool { now.map { $0.artist.isEmpty && Service.allCases.map(\.name).contains($0.title) && Service(path: $0.path) != nil } ?? false }
 
     private func showPicture(of path: String) {
         Task {
@@ -240,6 +244,8 @@ final class Player {
     private func began(_ opened: Opened, _ path: String) {
         guard var item = now else { return }
         item.isVideo = opened.isVideo
+        // Before the artist is filled in, as that is what tells.
+        if isUnnamed, !opened.title.isEmpty { item.title = opened.title }
         if item.artist.isEmpty { item.artist = opened.metadata.artist }
         if item.album.isEmpty { item.album = opened.metadata.album }
         if !opened.title.isEmpty, item.title == (path as NSString).lastPathComponent || (item.title == URL(string: path)?.host && opened.title != path) { item.title = opened.title }

@@ -310,7 +310,8 @@ final class SettingsRowView: NSView {
     private let glow = FillView()
     private(set) var isUsable = true
 
-    init(_ row: SettingsRow) {
+    /// `narrow` puts what does not fit beside its words under them.
+    init(_ row: SettingsRow, narrow: Bool = false) {
         self.row = row
         made = row.make()
         let title = label(row.title)
@@ -336,12 +337,18 @@ final class SettingsRowView: NSView {
                      control.topAnchor.constraint(equalTo: words.isHidden ? topAnchor : words.bottomAnchor, constant: words.isHidden ? 10 : 8),
                      control.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12), control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
                      control.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10))
+        } else if narrow, control.fittingSize.width > 110 {
+            activate(words.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), words.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+                     control.topAnchor.constraint(equalTo: words.bottomAnchor, constant: 6), control.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+                     control.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12), control.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10))
         } else {
             control.setContentHuggingPriority(.required, for: .horizontal)
             control.setContentCompressionResistancePriority(.required, for: .horizontal)
             activate(words.centerYAnchor.constraint(equalTo: centerYAnchor), words.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 8),
                      control.leadingAnchor.constraint(equalTo: words.trailingAnchor, constant: 16), control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
                      control.centerYAnchor.constraint(equalTo: centerYAnchor), control.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 6))
+        }
+        if !row.isWide {
             // The words are beside the control, so it says them itself.
             for part in [control] + control.subviews where part is NSControl && !(part is NSTextField) && part.accessibilityLabel()?.isEmpty != false {
                 part.setAccessibilityLabel(row.title)
@@ -389,6 +396,8 @@ protocol SelfRuled: NSView {}
 final class SettingsForm: NSViewController {
     private let groups: [SettingsGroup]
     private let footer: NSView?
+    /// What is left free at its sides, which is little in the side panel.
+    private let margin: CGFloat
     private let scroll = NSScrollView()
     private var rows: [SettingsRowView] = []
     private var lines: [(line: NSView, row: SettingsRowView)] = []
@@ -398,8 +407,9 @@ final class SettingsForm: NSViewController {
     private var observers: [Any] = []
     private var isDue = false
 
-    init(_ groups: [SettingsGroup], footer: NSView? = nil) {
+    init(_ groups: [SettingsGroup], footer: NSView? = nil, margin: CGFloat = 20) {
         self.groups = groups
+        self.margin = margin
         self.footer = footer
         super.init(nibName: nil, bundle: nil)
     }
@@ -421,7 +431,7 @@ final class SettingsForm: NSViewController {
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = true
         page.translatesAutoresizingMaskIntoConstraints = false
-        let wide = column.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -40)
+        let wide = column.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -margin * 2)
         wide.priority = .defaultHigh
         activate(page.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), page.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
                  page.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), column.topAnchor.constraint(equalTo: page.topAnchor, constant: 12),
@@ -467,7 +477,7 @@ final class SettingsForm: NSViewController {
         inside.fill(box)
         var made: [SettingsRowView] = []
         for row in group.rows {
-            let view = SettingsRowView(row)
+            let view = SettingsRowView(row, narrow: margin < 20)
             if !made.isEmpty {
                 let line = FillView(.separatorColor)
                 let holder = NSView()

@@ -36,7 +36,8 @@ final class ContentViewController: NSViewController {
     let room = NSLayoutGuide()
     private var pageEnd: NSLayoutConstraint!
     /// What a pinned panel takes of the width.
-    var sideInset: CGFloat = 0 { didSet { if sideInset != oldValue { pageEnd.constant = -sideInset } } }
+    private(set) var sideInset: CGFloat = 0 { didSet { if sideInset != oldValue { pageEnd.constant = -sideInset } } }
+    weak var bar: MediaBar?
     private var inset: CGFloat { barShown ? MediaBar.height + 32 : 16 }
 
     override func loadView() {
@@ -81,8 +82,7 @@ final class ContentViewController: NSViewController {
         }
         let next = Self.make(new)
         page?.glazeChanged = {}
-        page?.view.removeFromSuperview()
-        page?.removeFromParent()
+        leave()
         page = next
         shown = new
         addChild(next)
@@ -95,6 +95,21 @@ final class ContentViewController: NSViewController {
         next.glazeChanged = { [weak self] in self?.paint() }
         paint()
         next.reload()
+        if let hero = (next as? HeroPage)?.hero { CardFlight.land(on: hero.cover, corners: { [weak hero] in hero.map { $0.cover.isRound ? $0.cover.bounds.width / 2 : Theme.coverCorners($0.cover.bounds.width) } ?? 0 }, in: view) }
+        // It comes up a little, over the last one.
+        Motion.slideIn(next.view, by: CGVector(dx: 0, dy: next.view.superview?.isFlipped == true ? 12 : -12))
+    }
+
+    private weak var leaving: NSView?
+
+    /// The last page fades under the next one, and can no longer be used.
+    private func leave() {
+        leaving?.removeFromSuperview()
+        guard let old = page else { return }
+        old.removeFromParent()
+        guard Motion.isOn, view.window != nil else { return old.view.removeFromSuperview() }
+        leaving = old.view
+        Motion.run(0.14, { old.view.animator().alphaValue = 0 }, then: { old.view.removeFromSuperview() })
     }
 
     /// Has the arrow keys go to what the page lists.
@@ -117,6 +132,23 @@ final class ContentViewController: NSViewController {
         case .playlist(let playlist): PlaylistPage(playlist)
         case .custom(let page): page.make()
         }
+    }
+}
+
+extension ContentViewController: PanelPlace {
+    var panelArea: NSView { view }
+    var panelLid: NSView? { bar }
+    var panelRoom: CGFloat { view.safeAreaRect.width }
+    var panelFoot: NSView { bar ?? view }
+    var isPanelFootShown: Bool { barShown }
+    func give(_ width: CGFloat, isColumn: Bool) { sideInset = isColumn ? width : 0 }
+
+    var panelMoves: [NSView] {
+        func cards(in view: NSView) -> [NSView] {
+            if let grid = view as? NSCollectionView { return grid.visibleItems().map(\.view) }
+            return view.subviews.flatMap(cards)
+        }
+        return [bar].compactMap { $0 } + (page.map { cards(in: $0.view) } ?? [])
     }
 }
 

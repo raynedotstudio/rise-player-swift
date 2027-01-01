@@ -20,7 +20,8 @@ final class VideoAdjustments: NSViewController {
                 picture.adjust(what, abs(value) < 0.04 ? 0 : value)
             }
             slider.numberOfTickMarks = 3
-            slider.size(190, nil)
+            let wide = slider.widthAnchor.constraint(equalToConstant: 190).with(.init(600))
+            activate(wide, slider.widthAnchor.constraint(greaterThanOrEqualToConstant: 110))
             sliders.append((what, slider))
             return (what.title, slider)
         }

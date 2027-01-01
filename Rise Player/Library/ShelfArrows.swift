@@ -26,7 +26,10 @@ final class ShelfArrows: NSStackView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else { return }
-        // The shelf has its scroll view once its cards are placed.
+        // The shelf has its scroll view once its cards are placed, which is when its grid tells.
+        var above = superview
+        while let view = above, !(view is ShelfGrid) { above = view.superview }
+        (above as? ShelfGrid)?.arrows.add(self)
         DispatchQueue.main.async { [weak self] in self?.look() }
     }
 
@@ -57,7 +60,8 @@ final class ShelfArrows: NSStackView {
 
     private func tell() {
         let room = room, at = watched?.bounds.minX ?? 0
-        alphaValue = room > 1 ? 1 : 0
+        let shown: CGFloat = room > 1 ? 1 : 0
+        if alphaValue != shown { alphaValue = shown }
         back.isEnabled = room > 1 && at > 1 - (watched?.contentInsets.left ?? 0)
         on.isEnabled = room > 1 && at < room - 1 - (watched?.contentInsets.left ?? 0)
     }
@@ -82,6 +86,14 @@ final class ShelfArrows: NSStackView {
 /// A collection whose shelves go sideways without a scroller, which would cover the words under the cards.
 class ShelfGrid: NSCollectionView {
     private var bars: [NSKeyValueObservation] = []
+    /// The buttons of its shelves, which look for them again whenever they may be others.
+    let arrows = NSHashTable<ShelfArrows>.weakObjects()
+
+    override func layout() {
+        super.layout()
+        guard arrows.count > 0 else { return }
+        DispatchQueue.main.async { [weak self] in self?.arrows.allObjects.forEach { $0.look() } }
+    }
 
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)

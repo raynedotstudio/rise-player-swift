@@ -56,7 +56,7 @@ enum SettingsReset {
         alert.informativeText = message
         alert.addDestructiveButton(button)
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        guard let window = over ?? SettingsWindow.window else { return }
+        guard let window = over ?? SettingsWindow.host else { return }
         alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { done() } }
     }
 }

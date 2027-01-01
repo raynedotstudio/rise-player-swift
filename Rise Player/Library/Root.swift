@@ -58,7 +58,8 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         barBottom = bar.bottomAnchor.constraint(equalTo: content.view.bottomAnchor, constant: -16)
         activate(barBottom, bar.centerXAnchor.constraint(equalTo: content.room.centerXAnchor))
         layoutBar()
-        beside.attach(to: content, under: bar)
+        content.bar = bar
+        beside.attach(to: content, of: content)
         beside.changed = { [weak self] in
             guard let self else { return }
             bar.panel = beside.panel
@@ -133,9 +134,8 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         guard let now else {
             wasVideo = nil
             hidePlayer()
-            return beside.show(nil)
+            return
         }
-        if now.isVideo, beside.panel == .lyrics { beside.show(nil) }
         if emptyPlayer != nil {
             hideEmptyPlayer()
             if !PopOut.shared.isShown { showPlayer() }
@@ -165,6 +165,8 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     // MARK: Pages
 
     func go(_ page: Page, remember: Bool = true) {
+        // The page is in the main window, which the small player has sent away.
+        PopOut.shared.close(asked: true)
         hidePlayer()
         hideEmptyPlayer()
         guard page != self.page || content.isEmpty else { return }
@@ -218,7 +220,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
 
     // MARK: Now Playing
 
-    func showPlayer(_ panel: NowPlayingViewController.Panel? = nil) {
+    func showPlayer(_ panel: NowPlayingViewController.Panel? = nil, animated: Bool = true) {
         guard Player.shared.now != nil else { return }
         if let playing {
             if let panel { playing.show(panel) }
@@ -227,35 +229,50 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         PopOut.shared.close()
         // What is open beside the page stays open beside the player, and the other way round.
         let panel = panel ?? beside.panel
-        beside.show(nil)
         let player = NowPlayingViewController()
         playing = player
         addChild(player)
         player.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(player.view, positioned: .above, relativeTo: split.view)
         player.view.fill(view)
-        if let panel { player.show(panel) }
+        if let panel { player.show(panel, animated: false) }
         view.window?.toolbar?.isVisible = false
         view.window?.makeFirstResponder(nil)
         player.view.alphaValue = 0
         // What is covered should be neither drawn nor read out.
-        Motion.run(0.22, { player.view.animator().alphaValue = 1 }, then: { if self.isShowingPlayer { self.split.view.isHidden = true } })
+        Motion.run(animated ? 0.28 : 0, { player.view.animator().alphaValue = 1 }, then: {
+            guard self.playing === player else { return }
+            self.split.view.isHidden = true
+            self.beside.show(nil, animated: false)
+        })
+        let from = bar.flight, to = player.flight
+        guard animated, content.barShown, let end = to.view, view.window != nil else { return }
+        view.layoutSubtreeIfNeeded()
+        fly(from.image, from: from.frame, to: { [weak player] in player?.flight.frame }, corners: (Theme.coverCorners(from.frame.width), to.corners), hiding: [end, from.view])
     }
 
-    func hidePlayer() {
+    private func fly(_ image: NSImage?, from: NSRect, to: @escaping () -> NSRect?, corners: (CGFloat, CGFloat), hiding: [NSView]) {
+        FlyingCover.fly(image, in: view, from: view.convert(from, from: nil), to: { [weak self] in to().flatMap { self?.view.convert($0, from: nil) } }, corners: corners, hiding: hiding)
+    }
+
+    func hidePlayer(animated: Bool = true) {
         guard let player = playing else { return }
-        let panel = player.panel
+        let panel = player.panel, from = player.flight, start = from.frame
         playing = nil
         player.willLeave()
-        if Player.shared.now != nil { beside.show(panel) }
         split.view.isHidden = false
+        beside.show(panel?.applies == true ? panel : nil, animated: false)
         view.window?.toolbar?.isVisible = true
         // The bar only knows its buttons again once it is back.
         DispatchQueue.main.async { self.toolbar?.validateVisibleItems() }
-        Motion.run(0.2, { player.view.animator().alphaValue = 0 }, then: {
+        Motion.run(animated ? 0.2 : 0, { player.view.animator().alphaValue = 0 }, then: {
             player.view.removeFromSuperview()
             player.removeFromParent()
         })
+        let to = bar.flight
+        guard animated, content.barShown, let start, let first = from.view, view.window != nil else { return }
+        view.layoutSubtreeIfNeeded()
+        fly(to.image, from: start, to: { [weak bar] in bar?.flight.frame }, corners: (from.corners, Theme.coverCorners(to.frame.width)), hiding: [to.view, first])
     }
 
     // MARK: The player before anything plays
@@ -292,6 +309,8 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     func togglePanel(_ panel: NowPlayingViewController.Panel) { isShowingPlayer ? showPanel(panel) : beside.show(beside.panel == panel ? nil : panel) }
 
     func fullScreenChanged() { playing?.fullScreenChanged() }
+    /// Whether the key was for the covers of Cover Flow.
+    func flowTakes(_ event: NSEvent) -> Bool { !isShowingPlayer && emptyPlayer == nil && (content.page as? GridPage)?.flow?.take(event) == true }
     /// Whether the key was for the menu of a disc.
     func pressed(_ event: NSEvent) -> Bool { playing?.pressed(event) ?? false }
 

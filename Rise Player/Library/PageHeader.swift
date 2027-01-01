@@ -111,14 +111,11 @@ final class PageHeader: NSView {
     private var isSmall: Bool { isScrolled || isFlow }
 
     private func place(animated: Bool) {
-        if animated, Motion.isOn, window != nil {
-            NSAnimationContext.runAnimationGroup {
-                $0.duration = 0.18
-                $0.allowsImplicitAnimation = true
-                arrange()
-            }
-        } else {
-            arrange()
+        let parts = [picture, title] + buttons + (extra.map { [$0] } ?? [])
+        let were = parts.map { convert($0.frame, to: nil) }
+        arrange()
+        if animated {
+            for (part, was) in zip(parts, were) where !part.isHidden { Motion.glide(part, from: was, scaled: part === title || part === picture) }
         }
         resized()
     }
@@ -146,8 +143,9 @@ final class PageHeader: NSView {
         let titleX = Self.side + (iconSide > 0 ? iconSide + 10 : 0)
         let gap: CGFloat = 8
         func widths(_ short: Bool) -> [CGFloat] { buttons.map { Self.width($0, short: short) } }
-        func total(_ all: [CGFloat]) -> CGFloat { all.reduce(0, +) + gap * CGFloat(max(all.count - 1, 0)) }
-        var isBeside = beside && !buttons.isEmpty
+        // Those that are hidden take no room.
+        func total(_ all: [CGFloat]) -> CGFloat { all.reduce(0, +) + gap * CGFloat(max(all.filter { $0 > 0 }.count - 1, 0)) }
+        var isBeside = beside && buttons.contains { !$0.isHidden }
         var short = false
         var room = width - Self.side * 2
         if isBeside {
@@ -162,27 +160,30 @@ final class PageHeader: NSView {
         let each = widths(short)
         let y = Self.top + (small ? 6 : 8)
         let height: CGFloat = 28
-        var x = isBeside ? width - Self.side - total(each) : Self.side
+        let titleRoom = isBeside ? width - Self.side * 2 - total(each) - 16 - (titleX - Self.side) : width - titleX - Self.side
+        let shownTitle = max(min(titleWidth, titleRoom), 40)
+        // Right after the title, or under it. What says how the page is shown is at the other end in both.
+        var x = isBeside ? titleX + shownTitle + 16 : Self.side
         let rowY = isBeside ? y + (titleHeight - height) / 2 : y + titleHeight + (small ? 6 : 10)
         let ends = bounds.width - Self.side - total(Array(each.dropFirst(commands)))
         let frames = each.enumerated().map { place, wide -> NSRect in
-            if place == commands, !isBeside { x = max(x, ends) }
-            defer { x += wide + gap }
+            if place == commands { x = max(x, ends) }
+            defer { if wide > 0 { x += wide + gap } }
             return NSRect(x: x, y: rowY, width: wide, height: height)
         }
-        var bottom = (isBeside || buttons.isEmpty ? y + titleHeight : rowY + height) + (small ? 10 : 12)
+        var bottom = (isBeside || buttons.allSatisfy(\.isHidden) ? y + titleHeight : rowY + height) + (small ? 10 : 12)
         var extraFrame = NSRect.zero
         if let extra {
             let needed = extra.fittingSize.height
             extraFrame = NSRect(x: Self.side, y: bottom - 4, width: width - Self.side * 2, height: needed)
             bottom += needed + 6
         }
-        let titleRoom = isBeside ? width - Self.side * 2 - total(each) - 16 - (titleX - Self.side) : width - titleX - Self.side
-        return Plan(height: bottom, title: NSRect(x: titleX, y: y, width: max(min(titleWidth, titleRoom), 40), height: titleHeight),
+        return Plan(height: bottom, title: NSRect(x: titleX, y: y, width: shownTitle, height: titleHeight),
                     icon: NSRect(x: Self.side, y: y + (titleHeight - iconSide) / 2, width: iconSide, height: iconSide), buttons: frames, hidesWords: short, extra: extraFrame)
     }
 
     private static func width(_ view: NSView, short: Bool) -> CGFloat {
+        if view.isHidden { return 0 }
         guard let button = view as? NSButton, button.image != nil else { return ceil(view.fittingSize.width) }
         if short { return 36 }
         let was = button.imagePosition
@@ -214,8 +215,8 @@ final class PageHeader: NSView {
         }
         back.frame = NSRect(x: 0, y: 0, width: bounds.width, height: plan.height)
         line.frame = NSRect(x: 0, y: plan.height - 1, width: bounds.width, height: 1)
-        back.alphaValue = isScrolled ? 1 : 0
-        line.alphaValue = isScrolled ? 1 : 0
+        let level: CGFloat = isScrolled ? 1 : 0
+        if back.alphaValue != level { Motion.run(window == nil ? 0 : 0.2, { back.animator().alphaValue = level; line.animator().alphaValue = level }) }
         shownHeight = plan.height
     }
 

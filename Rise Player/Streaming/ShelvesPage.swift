@@ -53,13 +53,18 @@ class ShelvesPage: PageViewController, NSCollectionViewDataSource, NSCollectionV
     private static let cell = NSUserInterfaceItemIdentifier("cell"), head = NSUserInterfaceItemIdentifier("head"), top = "page"
 
     /// A hero goes up to the window's edge.
-    var topInset: CGFloat { 56 }
+    var topInset: CGFloat { pageHeader?.restingHeight ?? 56 }
+    /// The title that stays at the top while the shelves go under it.
+    private(set) var pageHeader: PageHeader?
+    private var scrolling: Any?
     override var bottomInset: CGFloat { didSet { scroll.contentInsets.bottom = bottomInset } }
 
     override var offset: CGFloat {
         get { scroll.contentView.bounds.minY }
         set { pending = newValue }
     }
+
+    func setHeader(_ header: PageHeader) { pageHeader = header }
 
     func setHeader(_ view: NSView, height: CGFloat) {
         header = view
@@ -97,6 +102,33 @@ class ShelvesPage: PageViewController, NSCollectionViewDataSource, NSCollectionV
                  scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
                  wheel.centerXAnchor.constraint(equalTo: scroll.centerXAnchor), wheel.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset + headerHeight + 60))
         if isWorking { wheel.startAnimation(nil) }
+        guard let pageHeader else { return }
+        view.add(pageHeader)
+        activate(pageHeader.leadingAnchor.constraint(equalTo: scroll.leadingAnchor), pageHeader.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+                 pageHeader.topAnchor.constraint(equalTo: view.topAnchor), pageHeader.heightAnchor.constraint(equalToConstant: 240))
+        pageHeader.resized = { [weak self] in self?.inset() }
+        scroll.contentView.postsBoundsChangedNotifications = true
+        scrolling = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { self.pageHeader?.scrolled(self.scroll.contentView.bounds.minY + self.scroll.contentInsets.top) } }
+        }
+    }
+
+    deinit { scrolling.map(NotificationCenter.default.removeObserver) }
+    override func looksChanged() { pageHeader?.refresh() }
+
+    func goToTop() {
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// Its buttons can take another row, or none.
+    private func inset() {
+        guard scroll.contentInsets.top != topInset else { return }
+        let atTop = scroll.contentView.bounds.minY <= -scroll.contentInsets.top + 1
+        scroll.contentInsets.top = topInset
+        guard atTop else { return }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: -topInset))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     private func makeLayout() -> NSCollectionViewLayout {

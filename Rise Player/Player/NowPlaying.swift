@@ -3,7 +3,20 @@ import Combine
 
 /// The whole window given to what is playing: a cover, a video or a visualiser, with the controls under it.
 final class NowPlayingViewController: NSViewController, PanelHost {
-    enum Panel { case queue, lyrics }
+    enum Panel {
+        case queue, lyrics, settings, video
+
+        /// Whether there is anything to show in it now.
+        @MainActor var applies: Bool {
+            let now = Player.shared.now
+            return switch self {
+            case .queue: now != nil
+            case .lyrics: now?.isVideo == false
+            case .settings: true
+            case .video: now?.isVideo == true
+            }
+        }
+    }
 
     private let player = Player.shared
     private let settings = Settings.shared
@@ -20,41 +33,48 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     private let controls = TransportBar()
     private let close = IconButton("chevron.down", "Close Now Playing") { RootViewController.current?.hidePlayer() }
     private let skipIntro = ActionButton(title: "Skip Intro", image: symbol("forward.end.alt.fill", 13)) { Player.shared.skipIntro() }
-    private let side = NSView()
-    private let sideShade = FillView()
-    private var sideWidth: NSLayoutConstraint!
-    private var videoEnd: [NSLayoutConstraint] = []
-    private(set) var panel: Panel? { didSet { controls.panel = panel } }
-    private var panelController: NSViewController?
+    private let card = TrackCard()
+    private let side = HubPanel()
+    /// What a pinned panel leaves, and what any panel leaves in sight.
+    private let room = NSLayoutGuide(), sight = NSLayoutGuide()
+    private var roomEnd: NSLayoutConstraint!, sightEnd: NSLayoutConstraint!
+    private var cardBottom: NSLayoutConstraint!
+    var panel: Panel? { side.panel }
+    /// From the cover, at 0, to the visualiser, at 1.
+    private var way: Way!
+    private var flyer: FlyingCover?
     private var hideTimer: Timer?
     private var controlsShown = true
     private var isCursorHidden = false
     private var follow: Set<AnyCancellable> = []
-    /// What was open beside the last page, for when it is pinned.
-    private static var lastPanel: Panel?
 
     private var isVideo: Bool { player.now?.isVideo ?? false }
     private var showsVisualiser: Bool { !isVideo && settings.bool("Player.VisualiserMode") && Hearing.isWanted }
     /// The picture has the whole page, and the controls lie over it.
     private var isCinema: Bool { isVideo || showsVisualiser }
     private var isFullScreen: Bool { view.window?.styleMask.contains(.fullScreen) ?? false }
-    private var isPinned: Bool { settings.bool("Player.SidebarPinned") }
 
     /// Where the cover is on the screen.
     var coverFrame: NSRect? {
-        guard let window = view.window, !isCinema else { return nil }
-        return window.convertToScreen(stage.convert(stage.coverFrame, to: nil))
+        guard let window = view.window, let frame = flight.frame else { return nil }
+        return window.convertToScreen(frame)
+    }
+
+    /// The cover as it is shown now, for the one that flies here from the bar and back.
+    var flight: (view: NSView?, frame: NSRect?, corners: CGFloat) {
+        guard !isVideo else { return (nil, nil, 0) }
+        if way.end == 1 { return (card.cover, card.cover.convert(card.cover.bounds, to: nil), TrackCard.corners) }
+        return (stage.picture, stage.convert(stage.coverFrame, to: nil), Theme.coverCorners(stage.coverFrame.width))
     }
 
     override func loadView() {
         view = StageView(self)
         view.wantsLayer = true
         background.colour = .windowBackgroundColor
-        view.add(background, wash, video, topShade, bottomShade, stage, subtitles, flash, side, controls, skipIntro, close, heading)
+        way = Way(step: { [weak self] in self?.show(way: $0) }, done: { [weak self] in self?.arrived($0) })
+        view.add(background, wash, video, topShade, bottomShade, stage, card, subtitles, flash, controls, skipIntro, close, heading)
         for part in [background, wash] { part.fill(view) }
         let area = view.safeAreaLayoutGuide
-        sideWidth = side.widthAnchor.constraint(equalToConstant: 0)
-        side.clipsToBounds = true
         skipIntro.bezelStyle = .push
         skipIntro.controlSize = .large
         skipIntro.imagePosition = .imageLeading
@@ -62,30 +82,36 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         skipIntro.isHidden = true
 
         topShade.colours = [.black.withAlphaComponent(0.65), .clear]
-        videoEnd = [video.trailingAnchor.constraint(equalTo: view.trailingAnchor), video.trailingAnchor.constraint(equalTo: side.leadingAnchor)]
-        // Beside an open panel, which would cover their end.
-        let free = NSLayoutGuide()
-        view.addLayoutGuide(free)
-        activate(free.leadingAnchor.constraint(equalTo: view.leadingAnchor), free.trailingAnchor.constraint(equalTo: side.leadingAnchor))
+        [room, sight].forEach(view.addLayoutGuide)
+        roomEnd = room.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        sightEnd = sight.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        cardBottom = card.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -24)
+        activate(roomEnd, sightEnd, room.leadingAnchor.constraint(equalTo: view.leadingAnchor), sight.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                 card.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24), cardBottom, card.trailingAnchor.constraint(lessThanOrEqualTo: sight.trailingAnchor, constant: -24))
         subtitles.bottom = subtitles.bottomAnchor.constraint(equalTo: video.bottomAnchor, constant: -40)
-        activate(videoEnd[0], side.topAnchor.constraint(equalTo: view.topAnchor), side.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                 side.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -8), sideWidth,
-                 controls.leadingAnchor.constraint(equalTo: view.leadingAnchor), controls.trailingAnchor.constraint(equalTo: view.trailingAnchor), controls.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        activate(video.trailingAnchor.constraint(equalTo: room.trailingAnchor),
+                 controls.leadingAnchor.constraint(equalTo: view.leadingAnchor), controls.trailingAnchor.constraint(equalTo: room.trailingAnchor), controls.bottomAnchor.constraint(equalTo: view.bottomAnchor),
                  stage.topAnchor.constraint(equalTo: area.topAnchor), stage.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                 stage.trailingAnchor.constraint(equalTo: side.leadingAnchor), stage.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -8),
+                 stage.trailingAnchor.constraint(equalTo: sight.trailingAnchor), stage.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -8),
                  video.topAnchor.constraint(equalTo: view.topAnchor), video.leadingAnchor.constraint(equalTo: view.leadingAnchor), video.bottomAnchor.constraint(equalTo: view.bottomAnchor),
                  topShade.topAnchor.constraint(equalTo: view.topAnchor), topShade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                  topShade.trailingAnchor.constraint(equalTo: view.trailingAnchor), topShade.heightAnchor.constraint(equalToConstant: 110),
                  bottomShade.bottomAnchor.constraint(equalTo: view.bottomAnchor), bottomShade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                  bottomShade.trailingAnchor.constraint(equalTo: view.trailingAnchor), bottomShade.heightAnchor.constraint(equalToConstant: 200),
-                 subtitles.bottom, subtitles.centerXAnchor.constraint(equalTo: free.centerXAnchor), subtitles.widthAnchor.constraint(lessThanOrEqualTo: free.widthAnchor, multiplier: 0.86),
+                 subtitles.bottom, subtitles.centerXAnchor.constraint(equalTo: sight.centerXAnchor), subtitles.widthAnchor.constraint(lessThanOrEqualTo: sight.widthAnchor, multiplier: 0.86),
                  flash.centerXAnchor.constraint(equalTo: video.centerXAnchor), flash.centerYAnchor.constraint(equalTo: video.centerYAnchor),
-                 skipIntro.trailingAnchor.constraint(equalTo: side.leadingAnchor, constant: -28), skipIntro.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -16),
+                 skipIntro.trailingAnchor.constraint(equalTo: sight.trailingAnchor, constant: -28), skipIntro.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -16),
                  close.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 88), close.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
                  heading.centerYAnchor.constraint(equalTo: close.centerYAnchor), heading.leadingAnchor.constraint(equalTo: close.trailingAnchor, constant: 10),
-                 heading.trailingAnchor.constraint(lessThanOrEqualTo: side.leadingAnchor, constant: -24))
+                 heading.trailingAnchor.constraint(lessThanOrEqualTo: sight.trailingAnchor, constant: -24))
+        card.isHidden = true
+        side.attach(to: self, of: self)
+        side.changed = { [weak self] in
+            guard let self else { return }
+            controls.panel = side.panel
+            wake()
+        }
         bind()
-        if isPinned, let last = Self.lastPanel { show(last) }
     }
 
     private func bind() {
@@ -105,38 +131,91 @@ final class NowPlayingViewController: NSViewController, PanelHost {
             if key.hasPrefix("Player.Controls.") { wake() }
             if key.hasPrefix("Look.") || key == "Player.AccentColour" { tint() }
             if ["Player.VisualiserMode", "Look.Glow"].contains(key), let now = player.now { show(now) }
-            if key.hasPrefix("Player.Sidebar") { arrangeSide() }
         }.store(in: &follow)
     }
 
     private func show(_ now: NowPlaying) {
-        let cinema = isCinema
+        let cinema = isCinema, animated = isPlaced && !now.isVideo
         heading.stringValue = [now.title, now.isVideo ? "" : now.artist].filter { !$0.isEmpty }.joined(separator: " – ")
         stage.show(now)
-        for part in [topShade, bottomShade, heading] as [NSView] { part.isHidden = !cinema }
+        card.show(now)
+        // The card has the names already.
+        heading.isHidden = !now.isVideo
         for part in [video, subtitles, flash] as [NSView] { part.isHidden = !now.isVideo }
-        stage.isHidden = cinema
-        showVisualiser()
-        if now.isVideo, panel == .lyrics { show(nil) }
+        stage.isHidden = now.isVideo
+        showVisualiser(animated)
+        if now.isVideo {
+            for part in [topShade, bottomShade] { part.isHidden = false }
+        }
         // Over a picture everything is as in the dark.
         let look = cinema ? NSAppearance(named: .darkAqua) : nil
-        for part in [controls, close, side] as [NSView] { part.appearance = look }
+        for part in [controls, close, side.view] as [NSView] where part.appearance != look {
+            if animated { Motion.crossfade(part, seconds: 0.3) }
+            part.appearance = look
+        }
         player.screen?.show(now.isVideo)
         tint()
         wake()
     }
 
-    private func showVisualiser() {
-        if showsVisualiser, visualiser == nil {
+    // MARK: Between the cover and the visualiser
+
+    /// Not before it has been on the screen, or it would open with a flight.
+    private var isPlaced: Bool { view.window != nil && view.bounds.width > 0 && hasAppeared }
+    private var hasAppeared = false
+    override func viewDidAppear() { super.viewDidAppear(); hasAppeared = true }
+
+    private func showVisualiser(_ animated: Bool) {
+        let end: Double = showsVisualiser ? 1 : 0
+        if end == 1, visualiser == nil {
             let made = VisualiserView()
             view.addSubview(made, positioned: .above, relativeTo: video)
             made.translatesAutoresizingMaskIntoConstraints = false
-            made.fill(view)
+            activate(made.topAnchor.constraint(equalTo: view.topAnchor), made.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                     made.leadingAnchor.constraint(equalTo: view.leadingAnchor), made.trailingAnchor.constraint(equalTo: room.trailingAnchor))
+            made.alphaValue = 0
             visualiser = made
-        } else if !showsVisualiser, let visualiser {
-            visualiser.removeFromSuperview()
-            self.visualiser = nil
         }
+        guard end != way.end || !animated else { return }
+        if animated, Motion.isOn, flyer == nil {
+            view.layoutSubtreeIfNeeded()
+            let made = FlyingCover(stage.image ?? card.cover.image)
+            view.addSubview(made, positioned: .above, relativeTo: card)
+            flyer = made
+        }
+        way.go(to: end, in: view, animated: animated)
+    }
+
+    /// The cover goes to its place in the card, and everything else fades on its part of the way. It can be turned round at any point.
+    private func show(way at: Double) {
+        let isVideo = isVideo
+        func level(_ from: Double, _ to: Double) -> CGFloat { CGFloat(Motion.part(at, from, to)) }
+        visualiser?.alphaValue = level(0, 0.9)
+        card.isHidden = isVideo || at < 0.3
+        card.alphaValue = level(0.4, 0.95)
+        stage.fade(words: 1 - level(0, 0.45), glow: 1 - level(0, 0.5))
+        if !isVideo {
+            for part in [topShade, bottomShade] {
+                part.isHidden = at == 0
+                if controlsShown { part.alphaValue = level(0, 0.9) }
+            }
+        }
+        let flies = flyer != nil && at > 0 && at < 1
+        flyer?.isHidden = !flies
+        card.cover.alphaValue = flies ? 0 : 1
+        stage.picture.alphaValue = flies || at >= 1 ? 0 : 1
+        if flies, let flyer {
+            let from = stage.convert(stage.coverFrame, to: view), to = card.cover.convert(card.cover.bounds, to: view)
+            flyer.place(from, to, corners: (Theme.coverCorners(from.width), TrackCard.corners), at)
+        }
+    }
+
+    private func arrived(_ end: Double) {
+        flyer?.removeFromSuperview()
+        flyer = nil
+        guard end == 0 else { return }
+        visualiser?.removeFromSuperview()
+        visualiser = nil
     }
 
     fileprivate func tint() {
@@ -147,63 +226,32 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         wash.colours = [Theme.accent.withAlphaComponent(0.28), Theme.accent.withAlphaComponent(0.05)]
         let bar = isVideo ? Theme.page(player.accent, dark: true, setting: "Look.VideoTint") : nil
         bottomShade.colours = [.clear, (bar ?? .black).withAlphaComponent(bar == nil ? 0.8 : 0.92)]
-        let panel = Theme.page(player.accent, dark: dark, setting: "Look.SidebarTint")
-        sideShade.colour = isCinema ? (panel ?? .black).withAlphaComponent(0.88) : panel ?? NSColor(name: nil) { look in
-            .black.withAlphaComponent(look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.18 : 0.05)
-        }
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
         subtitles.fit(video.bounds.height)
-        if panel != nil { sideWidth.constant = wantedSide }
+        placeCard()
     }
 
     // MARK: The side
 
-    private var wantedSide: CGFloat {
-        let chosen = CGFloat(settings.int("Player.SidebarWidth"))
-        let most = max(view.bounds.width * 0.5, 300)
-        return min(max(chosen > 1 ? chosen : view.bounds.width * 0.34, 300), min(most, 560))
-    }
-
     func toggle(_ panel: Panel) { show(self.panel == panel ? nil : panel) }
 
-    func show(_ new: Panel?) {
-        if new == .lyrics, isVideo { return }
-        panelController?.view.removeFromSuperview()
-        panelController?.removeFromParent()
-        panelController = nil
-        side.subviews.forEach { $0.removeFromSuperview() }
-        panel = new
-        Self.lastPanel = new
-        if let new {
-            let shut = { [weak self] in self?.show(nil) ?? () }
-            let made: NSViewController = new == .queue ? QueuePanel(close: shut) : LyricsPanel(close: shut)
-            panelController = made
-            addChild(made)
-            let edge = SideEdge { [weak self] at in self?.dragSide(to: at) }
-            side.add(sideShade, made.view, edge)
-            sideShade.fill(side)
-            activate(made.view.topAnchor.constraint(equalTo: side.topAnchor, constant: 44), made.view.bottomAnchor.constraint(equalTo: side.bottomAnchor),
-                     made.view.leadingAnchor.constraint(equalTo: side.leadingAnchor), made.view.trailingAnchor.constraint(equalTo: side.trailingAnchor),
-                     edge.leadingAnchor.constraint(equalTo: side.leadingAnchor), edge.topAnchor.constraint(equalTo: side.topAnchor), edge.bottomAnchor.constraint(equalTo: side.bottomAnchor), edge.widthAnchor.constraint(equalToConstant: 7))
-        }
-        arrangeSide()
+    func show(_ new: Panel?, animated: Bool = true) {
+        side.show(new, animated: animated)
         wake()
     }
 
-    /// A pinned panel has a place of its own, and any other lies over the video.
-    private func arrangeSide() {
-        sideWidth.constant = panel == nil ? 0 : wantedSide
-        videoEnd.forEach { $0.isActive = false }
-        videoEnd[isPinned && panel != nil ? 1 : 0].isActive = true
-        view.needsLayout = true
-    }
-
-    private func dragSide(to x: CGFloat) {
-        let width = view.bounds.width - view.convert(NSPoint(x: x, y: 0), from: nil).x
-        settings.set("Player.SidebarWidth", Double(min(max(width, 300), 560).rounded()))
+    /// Over the controls while they are there, and in the corner once they have gone.
+    private func placeCard(animated: Bool = false) {
+        let wanted = -(controlsShown ? controls.frame.height + 14 : 24)
+        guard cardBottom.constant != wanted else { return }
+        let was = card.convert(card.bounds, to: nil)
+        cardBottom.constant = wanted
+        guard animated, !card.isHidden else { return }
+        view.layoutSubtreeIfNeeded()
+        Motion.glide(card, from: was)
     }
 
     // MARK: Controls that hide
@@ -222,13 +270,13 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     }
 
     private var canHide: Bool {
-        (isCinema || isFullScreen) && panel == nil && (player.isPlaying || !settings.bool("Player.Controls.ShowWhenPaused")) && !player.offersSkip
+        (isCinema || isFullScreen) && (panel == nil || side.isColumn) && (player.isPlaying || !settings.bool("Player.Controls.ShowWhenPaused")) && !player.offersSkip
     }
 
     private func rest() {
         guard canHide, let window = view.window else { return }
         let at = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        if window.isKeyWindow, controls.frame.contains(at) || close.frame.contains(at) { return wake() }
+        if window.isKeyWindow, controls.frame.contains(at) || close.frame.contains(at) || panel != nil && side.view.frame.contains(at) { return wake() }
         setControls(shown: false)
         if view.bounds.contains(at), window.isKeyWindow, !isCursorHidden { NSCursor.hide(); isCursorHidden = true }
     }
@@ -253,6 +301,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
             }
             for part in [controls, close, heading, topShade, bottomShade] as [NSView] { part.animator().alphaValue = shown ? 1 : 0 }
         }
+        placeCard(animated: true)
     }
 
     var showsControls: Bool { controlsShown }
@@ -269,8 +318,6 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         follow = []
         // One of them at a time takes the pictures.
         video.isHidden = true
-        visualiser?.removeFromSuperview()
-        visualiser = nil
         player.screen?.show(false)
     }
 
@@ -321,6 +368,8 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         pressedAt = event.locationInWindow
         isDragging = false
         speed = .zero
+        // That click has put the panel away already.
+        if side.clickedAway == event.timestamp { pressedAt = nil }
         lastDrag = (event.locationInWindow, event.timestamp)
     }
 
@@ -350,7 +399,6 @@ final class NowPlayingViewController: NSViewController, PanelHost {
             }
             return
         }
-        if panel != nil, !isPinned, settings.bool("Player.SidebarLightDismiss") { return show(nil) }
         clicked(event)
     }
 
@@ -389,6 +437,22 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     fileprivate func pinched(_ event: NSEvent) { if isVideo, LookAround.shared.isOn { LookAround.shared.pinch(1 + event.magnification) } }
     fileprivate var hasHand: Bool { isVideo && LookAround.shared.isOn }
     fileprivate func menu() -> NSMenu { controls.menu(all: true) }
+}
+
+extension NowPlayingViewController: PanelPlace {
+    var panelArea: NSView { view }
+    var panelLid: NSView? { nil }
+    var panelRoom: CGFloat { view.bounds.width }
+    var panelFoot: NSView { controls }
+    var isPanelFootShown: Bool { true }
+    var panelMoves: [NSView] { [stage, controls, skipIntro] }
+
+    func give(_ width: CGFloat, isColumn: Bool) {
+        // Over a picture, one that is not pinned lies on it as it is.
+        let covers = isColumn || !isCinema || isVideo ? width : 0
+        if roomEnd.constant != (isColumn ? -width : 0) { roomEnd.constant = isColumn ? -width : 0 }
+        if sightEnd.constant != -covers { sightEnd.constant = -covers }
+    }
 }
 
 /// Hears the pointer for the whole page, and keeps it from what is under the page.

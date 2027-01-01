@@ -86,6 +86,7 @@ final class TransportRow: NSView {
         switch control {
         case .queue: panel == .queue
         case .lyrics: panel == .lyrics
+        case .settings: panel == .settings
         case .fullScreen: isFullScreen
         case .volume: player.castsTo != nil
         default: false
@@ -137,7 +138,7 @@ final class TransportRow: NSView {
     // MARK: The buttons
 
     /// The numbers Apple has drawn an arrow for.
-    private static func arrow(_ name: String, _ key: String) -> String {
+    static func arrow(_ name: String, _ key: String) -> String {
         let seconds = Settings.shared.int(key)
         return [5, 10, 15, 30, 45, 60, 75, 90].contains(seconds) ? "\(name).\(seconds)" : name
     }
@@ -184,6 +185,7 @@ final class TransportRow: NSView {
             let button = icon("quote.bubble", "Lyrics") { Commands.run("lyrics") }
             button.secondary = { PlaybackMenus.lyricsText().submenu }
             return button
+        case .settings: return icon("gearshape", "Settings") { PopOut.shared.isShown ? SettingsWindow.show() : RootViewController.current?.togglePanel(.settings) }
         case .fit:
             let button = icon("arrow.up.left.and.down.right.magnifyingglass", "Zoom to fill") { Commands.run("zoom") }
             button.secondary = { NSMenu((PlaybackMenus.fit().submenu.map(Self.taken) ?? []) + [.separator(), PlaybackMenus.shape()]) }
@@ -217,6 +219,7 @@ final class TransportRow: NSView {
                 button.setAccessibilityValue(player.isMuted ? "Muted" : "\(player.volume)%")
             case .queue: button.isOn = panel == .queue
             case .lyrics: button.isOn = panel == .lyrics
+            case .settings: button.isOn = panel == .settings
             case .shuffle:
                 button.isOn = player.queue.isShuffling
                 button.setAccessibilityValue(button.isOn ? "On" : "Off")

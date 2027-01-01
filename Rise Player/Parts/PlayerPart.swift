@@ -89,7 +89,10 @@ enum PlayerPart {
         add("nextFrame", "Next Frame", "forward.frame", { isVideo }, { false }) { Picture.shared.stepFrame(forward: true) }
         add("previousFrame", "Previous Frame", "backward.frame", { isVideo }, { false }) { Picture.shared.stepFrame(forward: false) }
         add("skipIntro", "Skip Intro", "forward.end.alt", { player.offersSkip }, { false }) { player.skipIntro() }
-        add("videoAdjustments", "Video Adjustments", "slider.horizontal.below.rectangle", { isVideo }, { VideoAdjustments.isShown }) { VideoAdjustments.toggle() }
+        add("videoAdjustments", "Video Adjustments", "slider.horizontal.below.rectangle", { isVideo }, { VideoAdjustments.isShown || isShown(.video) }) {
+            // The small player has no side.
+            if PopOut.shared.isShown || VideoAdjustments.isShown { VideoAdjustments.toggle() } else { show(.video) }
+        }
         let look = LookAround.shared, step = 10.0
         let turns: [(String, String, String, () -> Void)] = [
             ("lookLeft", "Look Left", "arrow.left", { look.turn(right: -step, up: 0) }), ("lookRight", "Look Right", "arrow.right", { look.turn(right: step, up: 0) }),
