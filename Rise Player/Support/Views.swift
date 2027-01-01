@@ -259,6 +259,48 @@ final class CoverView: NSView {
     }
 }
 
+/// The system keeps the part of a view that could be seen as it got its tooltip, which is often none yet, and shows the tooltip
+/// nowhere else. So the views are looked at now and then while something happens, and told again where another part can be seen.
+@MainActor
+enum Tips {
+    /// Each with the part it was last told for.
+    private static let views = NSMapTable<NSView, NSValue>.weakToStrongObjects()
+    private static var seen: Any?
+    private static var last = 0.0
+
+    static func watch(_ view: NSView) {
+        if views.object(forKey: view) == nil { views.setObject(NSValue(rect: .zero), forKey: view) }
+        guard seen == nil else { return }
+        seen = NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                let now = CACurrentMediaTime()
+                guard now - last > 0.5 else { return }
+                last = now
+                mend()
+            }
+        }
+    }
+
+    static func mend() {
+        for case let view as NSView in views.keyEnumerator().allObjects where view.window?.isVisible == true && !view.isHiddenOrHasHiddenAncestor {
+            guard let words = view.toolTip else { continue }
+            // What can be seen of a view reaches past its own edges where nothing clips it.
+            let part = view.visibleRect.intersection(view.bounds)
+            guard !part.isEmpty, let area = view.trackingAreas.first(where: { $0.owner.map { String(describing: type(of: $0)).contains("ToolTip") } == true }), area.rect != part else { continue }
+            // The system may leave out a little more, and telling it over and over would never let the words come up.
+            guard area.rect.isEmpty || views.object(forKey: view)?.rectValue != part else { continue }
+            views.setObject(NSValue(rect: part), forKey: view)
+            view.toolTip = nil
+            view.toolTip = words
+        }
+    }
+}
+
+extension NSColor {
+    /// For the symbols of buttons that can be pressed. What the system gives them in a bar looks as if they could not.
+    static let controlInk = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .white : .black.withAlphaComponent(0.85) }
+}
+
 /// A button with a symbol, whose border the system shows under the pointer, as in the bars of its own apps.
 class IconButton: NSButton {
     private let points: CGFloat
@@ -266,13 +308,13 @@ class IconButton: NSButton {
     /// What it stands for is on, or open.
     var isOn = false { didSet { paint() } }
     private var name = ""
-    var tint: NSColor = .labelColor { didSet { paint() } }
+    var tint: NSColor = .controlInk { didSet { paint() } }
 
-    /// Without a colour of its own it has the one that the system gives the symbols of such buttons.
+    /// Always with a colour, as the system draws the symbols of such buttons faintly otherwise.
     private func paint() {
         state = isOn ? .on : .off
         let plain = symbol(name, points, .medium), colour = isOn ? Theme.accentForWords : tint
-        image = colour == .labelColor ? plain : plain.withSymbolConfiguration(.init(pointSize: points, weight: .medium).applying(.init(paletteColors: [colour]))) ?? plain
+        image = plain.withSymbolConfiguration(.init(pointSize: points, weight: .medium).applying(.init(paletteColors: [colour]))) ?? plain
     }
 
     init(_ name: String, _ help: String, side: CGFloat = 34, points: CGFloat = 15, action: @escaping () -> Void) {
@@ -325,6 +367,8 @@ class IconButton: NSButton {
     override func menu(for event: NSEvent) -> NSMenu? { secondary?() ?? super.menu(for: event) }
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 
+    override var toolTip: String? { didSet { Tips.watch(self) } }
+
     /// The key may have been changed since.
     override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); dress() }
 }
@@ -334,6 +378,7 @@ final class PlayButton: NSButton {
     private let side: CGFloat
     private static let raised: CGFloat = 1.12
     private(set) var isRaised = false
+    override var toolTip: String? { didSet { Tips.watch(self) } }
     private var follow: Set<AnyCancellable> = []
 
     init(side: CGFloat) {
@@ -359,7 +404,8 @@ final class PlayButton: NSButton {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
+        // Not the one of its tooltip, which is the system's.
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
         // The small player is used from other apps too.
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, window is PopOutPanel ? .activeAlways : .activeInKeyWindow, .inVisibleRect], owner: self))
     }
@@ -436,6 +482,8 @@ final class PullButton: NSPopUpButton, NSMenuDelegate {
         toolTip = name
     }
 
+    override var toolTip: String? { didSet { Tips.watch(self) } }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         while menu.items.count > 1 { menu.removeItem(at: 1) }
         items().forEach(menu.addItem)
@@ -476,6 +524,8 @@ final class ActionButton: NSButton {
     }
 
     @objc private func pressed() { handler() }
+
+    override var toolTip: String? { didSet { Tips.watch(self) } }
 
     /// One with a picture alone says in a tooltip what it is called.
     override func setAccessibilityLabel(_ name: String?) {

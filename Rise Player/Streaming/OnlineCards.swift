@@ -118,6 +118,17 @@ extension GridItem {
 enum OnlineLinks {
     static let services = [("appleMusic", "Apple Music"), ("spotify", "Spotify"), ("youTubeMusic", "YouTube Music"), ("deezer", "Deezer")]
 
+    /// The page of an album on the service the listener uses, for the songs that the library does not have.
+    static func whole(_ album: OnlineAlbum) async -> OnlineItem? {
+        guard Streaming.isOn, Streaming.isOnline else { return nil }
+        var item = OnlineItem(album)
+        guard StreamingAccounts.signedIn.contains(.spotify), !StreamingAccounts.signedIn.contains(.appleMusic) else { return item }
+        let args: JSON = ["title": album.title, "artist": album.artist, "service": Service.spotify.rawValue, "kind": "albums", "path": NSNull()]
+        guard let link = await Streaming.shared.ask(String.self, "shareLink", args), Service(path: link) == .spotify, link.contains("/album/") else { return item }
+        (item.id, item.externalUrl, item.provider) = (link, link, .spotify)
+        return item
+    }
+
     /// What is for sending it to somebody, and where else it can be opened.
     static func items(title: String, artist: String, kind: OnlineItem.Kind, path: String?, service: Service?) -> (share: [NSMenuItem], open: [NSMenuItem]) {
         var share: [NSMenuItem] = [], places: [NSMenuItem] = []

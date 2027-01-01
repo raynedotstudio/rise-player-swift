@@ -9,6 +9,9 @@ final class AlbumPage: HeroPage {
     private var isInLibrary = true
     private var asked: String?
     private var info: NSButton!
+    private var credits: ServiceInfo.Credits?
+    /// The page of all of it, where the library has only some of its songs.
+    private var whole: OnlineItem?
     override var findsIn: String? { "Album" }
 
     init(_ album: Entry) {
@@ -66,8 +69,9 @@ final class AlbumPage: HeroPage {
             tell()
             (self.others, self.guests) = (others, guests)
             hero.logos.show(now.source ?? 0)
-            pile()
+            pile(songs)
             show(songs, empty: noMusic())
+            Task { await readCredits() }
             await readService(songs)
             guard let text = await OnlineInfo.shared.notes(on: now.title, by: now.artist), !text.isEmpty else { return }
             notes = text
@@ -95,7 +99,26 @@ final class AlbumPage: HeroPage {
         }
     }
 
-    private func pile() {
+    private func readCredits() async {
+        let album = album
+        guard let page = await ServiceInfo.album(album.title, artist: album.artist), let found = page.credits, album.title == self.album.title else { return }
+        let isNew = credits?.lines != found.lines
+        credits = found
+        if let same = page.same, let count = found.count, count > songs.count, !songs.isEmpty {
+            whole = await OnlineLinks.whole(same)
+        } else {
+            whole = nil
+        }
+        guard isNew || whole != nil else { return }
+        pile()
+        show(songs, empty: noMusic())
+    }
+
+    private func pile(_ listed: [Entry]? = nil) {
+        let songs = listed ?? songs
+        let length = songs.reduce(0) { $0 + $1.durationMs }
+        let lines = [credits?.day, songs.isEmpty ? nil : [Format.count(songs.count, "song"), Format.length(length)].filter { !$0.isEmpty }.joined(separator: ", ")].compactMap { $0 } + (credits?.rights ?? [])
+        let under = AlbumCredits(lines, width: table.bounds.width, whole: whole.map { item in { Online.open(item) } })
         let isOwn = elsewhere.isEmpty || isInLibrary && !others.isEmpty
         var beside: [NSView] = []
         if !elsewhere.isEmpty, !others.isEmpty {
@@ -114,7 +137,7 @@ final class AlbumPage: HeroPage {
             if album.year > 0 { card.subtitle = String(album.year) }
             return card
         }
-        footer([videos.isEmpty ? nil : Shelf("Music videos", videos.map { .online($0, in: videos) }, .wide),
+        footer([under.isEmpty ? nil : under, videos.isEmpty ? nil : Shelf("Music videos", videos.map { .online($0, in: videos) }, .wide),
                 guests.isEmpty ? nil : Shelf("Featured artists", guests.map(GridItem.artist), .round),
                 albums.isEmpty ? nil : Shelf("More albums by this artist", albums, beside: beside)].compactMap { $0 })
     }
@@ -182,6 +205,7 @@ final class PlaylistPage: HeroPage {
             self.playlist = playlist
             self.files = files
             let covers = Playlists.covers(of: files)
+            hero.show(grid: songs)
             if let picture = playlist.coverPath { hero.show(art: files.first, picture: picture) } else if covers.count > 1 { hero.show(collage: covers) } else { hero.show(art: files.first) }
             follow(art: files.first)
             tell(songs)

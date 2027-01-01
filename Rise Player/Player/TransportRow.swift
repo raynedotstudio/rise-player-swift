@@ -8,8 +8,10 @@ final class TransportRow: NSView {
         let side: CGFloat, points: CGFloat, play: CGFloat, playPoints: CGFloat, spacing: CGFloat, gap: CGFloat
         /// Whether the volume has a slider beside it where there is room.
         let hasSlider: Bool
+        /// What the page has a button for already.
+        var without: Set<TransportControl> = []
 
-        static let full = Size(side: 34, points: 16, play: 48, playPoints: 19, spacing: 4, gap: 16, hasSlider: true)
+        static let full = Size(side: 34, points: 16, play: 48, playPoints: 19, spacing: 4, gap: 16, hasSlider: true, without: [.compactOverlay])
         static let mini = Size(side: 30, points: 14, play: 36, playPoints: 15, spacing: 2, gap: 12, hasSlider: false)
     }
 
@@ -98,8 +100,8 @@ final class TransportRow: NSView {
     /// Puts as many of them on the bar as there is room for.
     private func arrange() {
         guard bounds.width > 0 else { return }
-        var wanted = [chosen.left, chosen.center, chosen.right].map(chosen.controls)
-        var inMenu = chosen.controls(chosen.overflow)
+        var wanted = [chosen.left, chosen.center, chosen.right].map { chosen.controls($0).filter { !metrics.without.contains($0) } }
+        var inMenu = chosen.controls(chosen.overflow).filter { !metrics.without.contains($0) }
         let pinned = inMenu.filter(isPinned)
         wanted[2] += pinned
         inMenu.removeAll(where: pinned.contains)
@@ -250,7 +252,7 @@ final class TransportRow: NSView {
 /// Words that can be pressed, and light up under the pointer.
 class WordButton: NSButton {
     var points: CGFloat = 12
-    var tint = NSColor.labelColor
+    var tint = NSColor.controlInk
     var pressing: () -> Void
 
     init(_ help: String, _ action: @escaping () -> Void) {
@@ -267,6 +269,8 @@ class WordButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError() }
     @objc private func pressed() { pressing() }
+
+    override var toolTip: String? { didSet { Tips.watch(self) } }
 
     /// `kind` is said before the words, for whoever hears them.
     func show(_ words: String, _ kind: String) {

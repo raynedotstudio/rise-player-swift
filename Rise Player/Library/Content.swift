@@ -153,9 +153,13 @@ final class ContentViewController: NSViewController {
         next.glazeChanged = { [weak self] in self?.paint() }
         paint()
         next.reload()
-        if let hero = (next as? HeroPage)?.hero { CardFlight.land(on: hero.cover, corners: { [weak hero] in hero.map { $0.cover.isRound ? $0.cover.bounds.width / 2 : Theme.coverCorners($0.cover.bounds.width) } ?? 0 }, in: view) }
-        // It comes up a little, over the last one.
-        Motion.slideIn(next.view, by: CGVector(dx: 0, dy: next.view.superview?.isFlipped == true ? 12 : -12))
+        let hero = (next as? HeroPage)?.hero
+        if let hero { CardFlight.land(on: hero.cover, corners: { [weak hero] in hero.map { $0.cover.isRound ? $0.cover.bounds.width / 2 : Theme.coverCorners($0.cover.bounds.width) } ?? 0 }, in: view) }
+        // It comes up a little, over the last one. Where a cover is at the top, that stays, and the rest settles in beside it.
+        if let hero, !hero.isCompact {
+            Motion.appear(next.view)
+            hero.settle()
+        } else { Motion.slideIn(next.view, by: CGVector(dx: 0, dy: next.view.superview?.isFlipped == true ? 12 : -12)) }
         Spare.giveBack()
     }
 

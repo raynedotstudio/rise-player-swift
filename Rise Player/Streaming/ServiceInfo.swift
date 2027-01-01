@@ -3,7 +3,7 @@ import AppKit
 /// Words and pictures about artists and albums from Apple Music's public pages, which need no account. Each is only
 /// asked for when its setting allows it, and is kept, so that it is asked for once.
 enum ServiceInfo {
-    private struct Page: Decodable { var bio: String?; var albumNotes: String?; var similarArtists: [String] }
+    private struct Page: Decodable { var bio: String?; var albumNotes: String?; var albumCredits: String?; var similarArtists: [String] }
 
     /// The settings below this one follow it.
     private static func may(_ key: String) -> Bool {
@@ -24,11 +24,55 @@ enum ServiceInfo {
         return await page(artist: artist)?.bio
     }
 
-    static func notes(album: String, artist: String, url: String? = nil) async -> String? {
-        guard may("Internet.AlbumInfo"), !album.isEmpty else { return nil }
-        let page = await Streaming.shared.ask(Page.self, "albumPage", ["title": album, "artist": artist, "url": url ?? NSNull(), "folder": pages])
-        return page?.albumNotes
+    /// What stands under the songs of an album: when it came out, how many songs of what length it has, and whose recording it is.
+    struct Credits {
+        let lines: [String]
+        /// How many songs the whole album has.
+        let count: Int?
+
+        init?(_ text: String?) {
+            lines = (text ?? "").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            guard !lines.isEmpty else { return nil }
+            count = lines.lazy.filter { !Self.isRight($0) }.compactMap { $0.wholeMatch(of: #/(\d+) songs?\b.*/#).flatMap { Int($0.1) } }.first
+        }
+
+        private static func isRight(_ line: String) -> Bool { line.contains("℗") || line.contains("©") }
+        /// The day, and whose it is, without the count, which is another for who has only some of it.
+        var day: String? { lines.first.flatMap { !Self.isRight($0) && $0.wholeMatch(of: #/\d+ songs?\b.*/#) == nil ? $0 : nil } }
+        var rights: [String] { lines.filter(Self.isRight) }
     }
+
+    /// The album among the artist's own on Apple Music. One with only a like name is not the same, as others have albums of that name too.
+    /// Another edition of it has the same credits, though not the same songs.
+    private static func match(_ title: String, by artist: String) async -> (album: OnlineAlbum, isSame: Bool)? {
+        guard !artist.isEmpty, let albums = await Streaming.shared.ask([OnlineAlbum].self, "publicArtistAlbums", ["name": artist]) else { return nil }
+        func plain(_ name: String) -> String { name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).trimmingCharacters(in: .whitespaces) }
+        func bare(_ name: String) -> String { plain(name.replacing(#/\s*[\(\[][^\)\]]*[\)\]]/#, with: "")) }
+        func best(_ found: [OnlineAlbum]) -> OnlineAlbum? { found.max { ($0.isClean ? 0 : 1, $0.trackCount) < ($1.isClean ? 0 : 1, $1.trackCount) } }
+        if let same = best(albums.filter { plain($0.title) == plain(title) }) { return (same, true) }
+        return bare(title).isEmpty ? nil : best(albums.filter { bare($0.title) == bare(title) }).map { ($0, false) }
+    }
+
+    struct Album {
+        var notes: String?
+        var credits: Credits?
+        /// It on Apple Music, where that has the very same one.
+        var same: OnlineAlbum?
+    }
+
+    static func album(_ title: String, artist: String, url: String? = nil) async -> Album? {
+        guard may("Internet.AlbumInfo"), !title.isEmpty else { return nil }
+        let isApple = url.flatMap(Service.init(path:)) == .appleMusic
+        let found = isApple ? nil : await match(title, by: artist)
+        // With only its address, the page of another by its name is never read in its place.
+        if let link = isApple ? url : found?.album.url, let page = await Streaming.shared.ask(Page.self, "albumPage", ["title": "", "artist": artist, "url": link, "folder": pages]) {
+            return Album(notes: page.albumNotes, credits: Credits(page.albumCredits), same: found.flatMap { $0.isSame ? $0.album : nil })
+        }
+        let page = await Streaming.shared.ask(Page.self, "albumPage", ["title": title, "artist": artist, "url": NSNull(), "folder": pages])
+        return page.map { Album(notes: $0.albumNotes) }
+    }
+
+    static func notes(album: String, artist: String, url: String? = nil) async -> String? { await self.album(album, artist: artist, url: url)?.notes }
 
     /// The names of artists who are alike.
     static func related(artist: String) async -> [String] {

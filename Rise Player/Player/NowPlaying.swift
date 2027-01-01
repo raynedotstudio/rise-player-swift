@@ -31,7 +31,9 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     private let subtitles = SubtitleView()
     private let flash = ActionFlash()
     private let controls = TransportBar()
-    private let close = IconButton("chevron.down", "Close Now Playing") { RootViewController.current?.hidePlayer() }
+    /// What the window's toolbar has over this page. In full screen there is none, and they are here.
+    private let corner = GlassView()
+    private let pop = IconButton("pip.enter", "Open pop-out player") { Commands.run("compactOverlay") }
     private let skipIntro = ActionButton(title: "Skip Intro", image: symbol("forward.end.alt.fill", 13)) { Player.shared.skipIntro() }
     private let card = TrackCard()
     private let side = HubPanel()
@@ -39,9 +41,9 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     private let room = NSLayoutGuide(), sight = NSLayoutGuide()
     private var roomEnd: NSLayoutConstraint!, sightEnd: NSLayoutConstraint!
     private var cardBottom: NSLayoutConstraint!
-    /// In line with the buttons of the window, and in their place in full screen, where they are not.
-    private var closeStart: NSLayoutConstraint!
-    private static let besideButtons: CGFloat = 92
+    /// Beside the buttons of the toolbar.
+    private var headingStart: NSLayoutConstraint!
+    private static let besideTools: CGFloat = 190, besideCorner: CGFloat = 112
     var panel: Panel? { side.panel }
     /// From the cover, at 0, to the visualiser, at 1.
     private var way: Way!
@@ -52,7 +54,10 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     private var follow: Set<AnyCancellable> = []
 
     private var isVideo: Bool { player.now?.isVideo ?? false }
-    private var showsVisualiser: Bool { !isVideo && settings.bool("Player.VisualiserMode") && Hearing.isWanted }
+    private var showsVisualiser: Bool { !isVideo && settings.bool("Player.VisualiserMode") && Hearing.isWanted && isMoving }
+    /// Music plays. With nothing to hear there is nothing to see of it, and the cover has its place back.
+    private var isMoving = Player.shared.isPlaying || Player.shared.isBusy
+    private var stopping: Task<Void, Never>?
     /// The picture has the whole page, and the controls lie over it.
     private var isCinema: Bool { isVideo || showsVisualiser }
     private var isFullScreen: Bool { view.window?.styleMask.contains(.fullScreen) ?? false }
@@ -78,7 +83,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         view.wantsLayer = true
         background.colour = .windowBackgroundColor
         way = Way(step: { [weak self] in self?.show(way: $0) }, done: { [weak self] in self?.arrived($0) })
-        view.add(background, wash, video, topShade, bottomShade, stage, card, subtitles, flash, controls, skipIntro, close, heading)
+        view.add(background, wash, video, topShade, bottomShade, stage, card, subtitles, flash, controls, skipIntro, corner, heading)
         for part in [background, wash] { part.fill(view) }
         let area = view.safeAreaLayoutGuide
         skipIntro.bezelStyle = .push
@@ -87,11 +92,19 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         skipIntro.appearance = NSAppearance(named: .darkAqua)
         skipIntro.isHidden = true
 
+        let pair = stack(.horizontal, 2, [IconButton("xmark", "Close Now Playing") { RootViewController.current?.hidePlayer() }, pop])
+        let inside = NSView()
+        inside.add(pair)
+        pair.fill(inside, 3)
+        corner.cornerRadius = 20
+        corner.show(inside)
+        corner.isHidden = true
+
         topShade.colours = [.black.withAlphaComponent(0.65), .clear]
         [room, sight].forEach(view.addLayoutGuide)
         roomEnd = room.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         sightEnd = sight.trailingAnchor.constraint(equalTo: view.trailingAnchor)
-        closeStart = close.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.besideButtons)
+        headingStart = heading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.besideTools)
         cardBottom = card.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -24)
         activate(roomEnd, sightEnd, room.leadingAnchor.constraint(equalTo: view.leadingAnchor), sight.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                  card.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24), cardBottom, card.trailingAnchor.constraint(lessThanOrEqualTo: sight.trailingAnchor, constant: -24))
@@ -108,8 +121,8 @@ final class NowPlayingViewController: NSViewController, PanelHost {
                  subtitles.bottom, subtitles.centerXAnchor.constraint(equalTo: sight.centerXAnchor), subtitles.widthAnchor.constraint(lessThanOrEqualTo: sight.widthAnchor, multiplier: 0.86),
                  flash.centerXAnchor.constraint(equalTo: video.centerXAnchor), flash.centerYAnchor.constraint(equalTo: video.centerYAnchor),
                  skipIntro.trailingAnchor.constraint(equalTo: sight.trailingAnchor, constant: -28), skipIntro.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -16),
-                 closeStart, close.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 26),
-                 heading.centerYAnchor.constraint(equalTo: close.centerYAnchor), heading.leadingAnchor.constraint(equalTo: close.trailingAnchor, constant: 10),
+                 corner.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18), corner.topAnchor.constraint(equalTo: view.topAnchor, constant: 14),
+                 headingStart, heading.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 26),
                  heading.trailingAnchor.constraint(lessThanOrEqualTo: sight.trailingAnchor, constant: -24))
         card.isHidden = true
         side.attach(to: self, of: self)
@@ -130,6 +143,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
             guard let self else { return }
             // Shows for a moment what was done, also when the controls are not there.
             if isVideo, !player.isBusy { flash.show(playing ? "play.fill" : "pause.fill") }
+            musicMoves(playing)
             wake()
         }.store(in: &follow)
         NotificationCenter.default.publisher(for: .settingChanged).receive(on: RunLoop.main).sink { [weak self] note in
@@ -141,6 +155,28 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         }.store(in: &follow)
         // What flies here from the bar has to know where the cover is before any of these has told of it.
         if let now = player.now { show(now) }
+    }
+
+    /// It stops only once it has for a moment, as it also does between two songs.
+    private func musicMoves(_ playing: Bool) {
+        stopping?.cancel()
+        stopping = nil
+        if playing {
+            guard !isMoving else { return }
+            isMoving = true
+            if let now = player.now { show(now) }
+            return
+        }
+        stopping = Task { [weak self] in
+            repeat {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, let self else { return }
+                if !player.isPlaying, !player.isBusy { break }
+            } while self?.player.isPlaying == false
+            guard let self, !player.isPlaying, isMoving else { return }
+            isMoving = false
+            if let now = player.now { show(now) }
+        }
     }
 
     private func show(_ now: NowPlaying) {
@@ -157,8 +193,8 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         }
         // Over a picture everything is as in the dark.
         let look = cinema ? NSAppearance(named: .darkAqua) : nil
-        for part in [controls, close, side.view] as [NSView] where part.appearance != look {
-            if animated { Motion.crossfade(part, seconds: 0.3) }
+        for part in [controls, corner, side.view, titleBar].compactMap({ $0 }) where part.appearance != look {
+            if animated, part !== titleBar { Motion.crossfade(part, seconds: 0.3) }
             part.appearance = look
         }
         player.screen?.show(now.isVideo)
@@ -174,7 +210,17 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     override func viewDidAppear() {
         super.viewDidAppear()
         hasAppeared = true
-        if isFullScreen { closeStart.constant = 18 }
+        placeCorner()
+        // It has a window only now, whose title bar is to suit the page too.
+        if isCinema { titleBar?.appearance = NSAppearance(named: .darkAqua) }
+    }
+
+    /// The top of the window, with its buttons and those of this page.
+    private var titleBar: NSView? { view.window?.standardWindowButton(.closeButton)?.superview }
+
+    private func placeCorner() {
+        corner.isHidden = !isFullScreen
+        headingStart.constant = isFullScreen ? Self.besideCorner : Self.besideTools
     }
 
     private func showVisualiser(_ animated: Bool) {
@@ -291,7 +337,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     private func rest() {
         guard canHide, let window = view.window else { return }
         let at = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        if window.isKeyWindow, controls.frame.contains(at) || close.frame.contains(at) || panel != nil && side.view.frame.contains(at) { return wake() }
+        if window.isKeyWindow, controls.frame.contains(at) || corner.frame.contains(at) && !corner.isHidden || !isFullScreen && at.y > view.bounds.height - 52 && at.x < Self.besideTools || panel != nil && side.view.frame.contains(at) { return wake() }
         setControls(shown: false)
         if view.bounds.contains(at), window.isKeyWindow, !isCursorHidden { NSCursor.hide(); isCursorHidden = true }
     }
@@ -311,10 +357,8 @@ final class NowPlayingViewController: NSViewController, PanelHost {
         controlsShown = shown
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Motion.isOn ? 0.25 : 0
-            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                view.window?.standardWindowButton(kind)?.animator().alphaValue = shown ? 1 : 0
-            }
-            for part in [controls, close, heading, topShade, bottomShade] as [NSView] { part.animator().alphaValue = shown ? 1 : 0 }
+            titleBar?.animator().alphaValue = shown ? 1 : 0
+            for part in [controls, corner, heading, topShade, bottomShade] as [NSView] { part.animator().alphaValue = shown ? 1 : 0 }
         }
         placeCard(animated: true)
     }
@@ -322,7 +366,7 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     var showsControls: Bool { controlsShown }
 
     func fullScreenChanged() {
-        closeStart.constant = isFullScreen ? 18 : Self.besideButtons
+        placeCorner()
         controls.refresh()
         wake()
     }
@@ -330,7 +374,9 @@ final class NowPlayingViewController: NSViewController, PanelHost {
     func willLeave() {
         hideTimer?.invalidate()
         setControls(shown: true)
+        titleBar?.appearance = nil
         showCursor()
+        stopping?.cancel()
         follow = []
         // One of them at a time takes the pictures.
         video.isHidden = true

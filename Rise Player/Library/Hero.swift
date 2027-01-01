@@ -209,6 +209,20 @@ final class HeroView: NSView {
         }
     }
 
+    /// The covers of a playlist's songs behind the page, which now and then turn over or trade places.
+    func show(grid songs: [Entry]) {
+        guard !isCompact else { return }
+        backdrop.show(grid: CoverGrid.covers(of: songs))
+    }
+
+    /// Its words and buttons settle in beside the cover, one after the other.
+    func settle() {
+        guard !isCompact else { return }
+        for (place, part) in column.arrangedSubviews.filter({ !$0.isHidden }).enumerated() {
+            Motion.slideIn(part, by: CGVector(dx: 48, dy: 0), seconds: Motion.settles + 0.06, after: Double(place) * 0.03)
+        }
+    }
+
     /// The colour of the cover, strongest at the top.
     func fade(into colour: NSColor?) {
         // A photo is to be seen, and goes into the colour of the page by itself.
@@ -226,6 +240,7 @@ final class HeroBackdrop: NSView {
     private let picture = CALayer()
     private let edge = CAGradientLayer()
     private var turn = 0
+    private let grid = CoverGrid()
     /// As wide as what is seen of the page, so that its middle is in the middle. Under the sidebars it goes on mirrored.
     private let left = MirrorView(past: .left), right = MirrorView(past: .right), stage = NSView()
 
@@ -242,8 +257,13 @@ final class HeroBackdrop: NSView {
         stage.wantsLayer = true
         stage.layer?.masksToBounds = true
         stage.layer?.addSublayer(picture)
-        stage.add(video)
+        stage.add(grid, video)
+        grid.fill(stage)
         video.fill(stage)
+        grid.appeared = { [weak self] shown in
+            guard let self, video.isHidden else { return }
+            picture.opacity = shown ? 0 : level
+        }
         right.add(stage)
         stage.fill(right)
         left.add(right)
@@ -260,10 +280,12 @@ final class HeroBackdrop: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// Out of sight it need not play.
-    var isInView = true { didSet { if isInView != oldValue { video.isPlaying = isInView } } }
+    var isInView = true { didSet { if isInView != oldValue { video.isPlaying = isInView; grid.isInView = isInView } } }
+
+    func show(grid covers: [String]) { grid.show(covers) }
 
     func show(video url: URL?) {
-        if url == nil { picture.opacity = level }
+        if url == nil { picture.opacity = grid.isShown ? 0 : level }
         video.show(video: url)
     }
 
@@ -272,7 +294,7 @@ final class HeroBackdrop: NSView {
         turn += 1
         let turn = turn
         level = whole ? 0.32 : 0.45
-        if video.isHidden { picture.opacity = level }
+        if video.isHidden, !grid.isShown { picture.opacity = level }
         guard let image else { return picture.contents = nil }
         Task {
             let soft = await Task.detached { whole ? image.drawn : Self.soften(image) }.value
@@ -428,6 +450,7 @@ class HeroPage: SongListPage {
         func left(_ shelf: Shelf) -> Bool { shelf.isEmpty ? hasSongs || wanted.isEmpty : shelf.sift(wanted) }
         func left(_ views: [NSView]) -> [NSView] {
             views.flatMap { view -> [NSView] in
+                if view is AlbumCredits { return wanted.isEmpty ? [view] : [] }
                 if let both = view as? Highlights {
                     let found = [both.first, both.second].filter(left)
                     return found.count == 2 ? [Highlights(both.first, both.second)] : found
@@ -453,7 +476,7 @@ class HeroPage: SongListPage {
     private static func pile(_ shelves: [NSView], in holder: NSView, from top: CGFloat) -> CGFloat {
         var y = top
         for shelf in shelves {
-            let height = (shelf as? Shelf)?.height ?? (shelf as? Highlights)?.height ?? 0
+            let height = (shelf as? Shelf)?.height ?? (shelf as? Highlights)?.height ?? (shelf as? AlbumCredits)?.height ?? 0
             holder.add(shelf)
             activate(shelf.topAnchor.constraint(equalTo: holder.topAnchor, constant: y), shelf.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
                      shelf.trailingAnchor.constraint(equalTo: holder.trailingAnchor), shelf.heightAnchor.constraint(equalToConstant: height))

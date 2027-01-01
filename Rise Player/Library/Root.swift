@@ -405,13 +405,19 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         if toolbar.itemIdentifiers != wanted { toolbar.itemIdentifiers = wanted }
     }
 
-    /// Over what plays there is nothing in it, but the title bar stays as tall, with the window's buttons where they are.
-    /// In full screen it has no buttons, and would only lie over the picture.
+    /// Over what plays it has what closes that or pops it out, beside the window's buttons. In full screen it would only lie
+    /// over the picture, and the page has them itself.
     private func clearToolbar(_ isClear: Bool, fullScreen: Bool? = nil) {
         guard let toolbar, let window = view.window else { return }
         layTools()
         let page = content.page
         for item in toolbar.items {
+            // What is over the page brings its own.
+            if Self.playerItems.contains(item.itemIdentifier) {
+                let isOut = !isClear || item.itemIdentifier == Self.popItem && !isShowingPlayer
+                if item.isHidden != isOut { item.isHidden = isOut }
+                continue
+            }
             // The divider of a sidebar that is shut would be a line with nothing beside it, and not every page has something to find.
             let isOut = isClear || item.itemIdentifier == Self.trailing && besideItem.isCollapsed || item.itemIdentifier == Self.search && finds == nil
                 || page?.hiddenTools.contains(item.itemIdentifier) == true || page?.heroTop?.isOut(item.itemIdentifier) == true
@@ -424,6 +430,9 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         if !isClear { DispatchQueue.main.async { toolbar.validateVisibleItems() } }
     }
 
+    private static let closeItem = NSToolbarItem.Identifier("Close Now Playing")
+    private static let popItem = NSToolbarItem.Identifier("Pop-Out Player")
+    private static let playerItems = [closeItem, popItem]
     private static let backItem = NSToolbarItem.Identifier("Back")
     private static let forwardItem = NSToolbarItem.Identifier("Forward")
     private static let search = NSToolbarItem.Identifier("Search")
@@ -443,7 +452,7 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         Self.leading + Self.ends
     }
 
-    private static let leading: [NSToolbarItem.Identifier] = [.flexibleSpace, .toggleSidebar, .sidebarTrackingSeparator, backItem, forwardItem, .flexibleSpace]
+    private static let leading: [NSToolbarItem.Identifier] = playerItems + [.flexibleSpace, .toggleSidebar, .sidebarTrackingSeparator, backItem, forwardItem, .flexibleSpace]
     private static let ends = [search, trailing]
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) + [.space] + pageItems.keys }
@@ -464,6 +473,17 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
         if id == Self.trailing { return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split.splitView, dividerIndex: 1) }
         let isBack = id == Self.backItem
         let item = NSToolbarItem(itemIdentifier: id)
+        if Self.playerItems.contains(id) {
+            let isClose = id == Self.closeItem
+            item.label = id.rawValue
+            item.toolTip = isClose ? item.label : Shortcuts.tip("Open pop-out player", "compactOverlay")
+            item.image = NSImage(systemSymbolName: isClose ? "xmark" : "pip.enter", accessibilityDescription: item.label)
+            item.target = self
+            item.action = isClose ? #selector(closePlayer) : #selector(popOut)
+            item.isBordered = true
+            item.isHidden = true
+            return item
+        }
         item.label = isBack ? "Back" : "Forward"
         item.toolTip = item.label
         item.image = NSImage(systemSymbolName: isBack ? "chevron.left" : "chevron.right", accessibilityDescription: item.label)
@@ -475,8 +495,15 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        item.itemIdentifier == Self.backItem ? !past.isEmpty : item.itemIdentifier != Self.forwardItem || !future.isEmpty
+        Self.playerItems.contains(item.itemIdentifier) ? true : item.itemIdentifier == Self.backItem ? !past.isEmpty : item.itemIdentifier != Self.forwardItem || !future.isEmpty
     }
+
+    @objc private func closePlayer() {
+        hidePlayer()
+        hideEmptyPlayer()
+    }
+
+    @objc private func popOut() { Commands.run("compactOverlay") }
 
     func controlTextDidChange(_ obj: Notification) { lookFor() }
 

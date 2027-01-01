@@ -1,66 +1,83 @@
-# Rise Player for macOS
+<div align="center">
+    <img src="https://github.com/raynedotstudio/github-resources/blob/main/branding/rise/icon_player.png"
+        title="Rise Player" alt="Rise Player logo" width="128" />
+    <h1>Rise Player for macOS</h1>
+    <p>
+        <b>Brings all your media to a whole new level. Now on the Mac!</b>
+    </p>
+    <p>Part of the Rise Media suite of applications</p>
+</div>
 
-The Mac app of Rise Player, in AppKit. Everything that is not a window, such as the library, the play
-queue, playlists, lyrics, settings and playback, is done by
-[rise-player-core](https://github.com/raynedotstudio/rise-player-core) through its C interface.
+**Rise Player** brings all of your media to a whole new level. Whether it's videos, the music stored on your Mac, discs or your favourite streaming services, you'll love our player. One library for everything, with settings that are second to none.
 
-## Building
+This is the Mac version of [Rise Player for Windows](https://github.com/raynedotstudio/rise-player-windows). It's a brand new app made just for macOS, and it uses the same [core](https://github.com/raynedotstudio/rise-player-core) as the Windows version to find and play your media. It's still experimental, so features and user interface elements may change. But as always, give your feedback and report issues as you find them! Enjoy.
 
-The app runs on macOS 15 Sequoia and newer, on Apple silicon. To build it you need Xcode 26 or later and
-Rust:
+## Appearance & design
 
-```bash
-brew install rust
-```
+Rise Player is built with AppKit to feel at home on the Mac. It uses Liquid Glass on macOS 26 and later, with native toolbars, menus and sidebars, and it works on macOS Sequoia too. The window can take on the colours of the album or artist you're looking at, and you can move the buttons on the player to wherever you want them.
 
-Clone `rise-player-core` beside this repository (or set `RISE_CORE_DIR`), then open
-`Rise Player.xcodeproj` and run. Two scripts run before the app is put together, and write only into
-`build/`:
+## Features
 
-- `scripts/build-core.sh` builds the core.
-- `scripts/build-mpv.sh` downloads libmpv and what it needs, checks the downloads, and builds them into one
-  file for macOS 15. That takes about three minutes and an internet connection, the first time and
-  whenever the script is changed. Their licences go into the app too.
+- Support for a huge range of file types and codecs with libmpv. Play videos, music, audiobooks and streams with ease. It's included in the app, so there's nothing else to install.
+- Apple Music and Spotify support! Sign in from settings to browse, search and play from your account.*1
+- Fused library. Songs, albums and artists saved in Apple Music or Spotify can show up alongside the files on your Mac, on the same pages and in search.
+- An Explore page with new releases, charts, radio and recommendations from your streaming service.
+- Songs, albums, artists and videos pages with view and sorting options, including Cover Flow. Pinch to change the size.
+- Animated album artwork, as well as animated artist headers and logos.
+- Playlists with descriptions and custom covers. Import and export .m3u, .m3u8, .pls and .xspf.*2
+- A queue you can search, sort and save as a playlist, and Smart Queue, which adds similar songs when it's about to run out.
+- Lyrics that can be highlighted word by word.
+- Subtitles with lots of customisation options.
+- Built in visualisers, and support for Milkdrop (.milk) and Winamp Classic (.avs) presets.
+- Support for 360 videos. Drag to look around.
+- A pop-out player that stays on top of your other windows.
+- Edit metadata for songs, albums, artists and videos, or convert them to other file types.
+- Play and rip audio CDs, and see what's on your iPod and other devices.
+- Play links from Apple Music, Spotify and YouTube.*3
+- Casting, crossfade, an equaliser, chapters and keyboard shortcuts.
 
-Before macOS 26 there is no Liquid Glass, so floating panels are blurred instead (`GlassView`). Debug
-builds show those on newer versions when `RISE_PLAIN_PANELS` is set.
+## Downloads
 
-To make a disk image to install it from, run `scripts/make-dmg.sh`. It puts `Rise-Player-<version>.dmg` in
-`build/dmg/`, with the background for that kind of version from `scripts/dmg/`.
+There isn't a download for the Mac just yet, but you can [build it yourself](/docs/BUILD.md). You'll need macOS 15 Sequoia or later and a Mac with Apple silicon.
 
-## Versions
+> [!NOTE]
+> Rise Player for macOS is still experimental, so features are subject to change and bugs may occur.
 
-The app and the core each have their own version, made of the year, the month and a build number. It only changes
-when that part does, and never goes back to a lower number.
+## Help and documentation
 
-| Version | Shown as |
-| --- | --- |
-| `27.1.100` | 27.1 Alpha |
-| `27.1.101` to `27.1.199` | 27.1 Experimental 1, 2 and so on |
-| `27.1.201` to `27.1.299` | 27.1 Preview 1, 2 and so on |
-| `27.1.300` | 27.1, the release |
-| `27.1.301` | 27.1.1, the first fix |
+- [Building instructions](/docs/BUILD.md)
+- [Privacy policy](https://github.com/raynedotstudio/rise-player-windows/blob/main/docs/PRIVACY.md)
 
-To change it, set **Marketing Version** in the target's build settings. The build number follows it.
+## Contributing
 
-## Finding your way
+If you'd like to contribute, feel free to submit a pull request. Our [building instructions](/docs/BUILD.md) will help you get started and show you where everything is. Anything that isn't part of the user interface, like the library, queue and playback, lives in [Rise Player Core](https://github.com/raynedotstudio/rise-player-core).
 
-| Folder | What is in it |
-| --- | --- |
-| `App` | The app's start, its menus, and what they do |
-| `Core` | The Swift side of the core's C interface |
-| `Model` | What is playing, and covers |
-| `Library` | The main window: sidebar, pages, song lists and the media bar |
-| `Player` | Now Playing: video, seek bar, queue, lyrics, visualisers, equaliser and the pop-out player |
-| `Settings` | The Settings window, whose rows are the core's own settings |
-| `Streaming` | Apple Music, Spotify, Explore and concerts |
-| `Tools` | Get Info, converting, CDs and DVDs, devices, extensions |
-| `Parts` | Where each area adds its pages, commands and menus as the app starts |
-| `Support` | Looks, small views and notices |
+You can also [submit an issue](https://github.com/raynedotstudio/rise-player-swift/issues/new) if you've found a bug or have an idea.
 
-`AppIcon.icon`, `AppIconBeta.icon` and `AppIconAlpha.icon` open in Icon Composer. Debug builds have the beta icon.
-Disk images have the alpha icon for alpha and experimental versions, and the beta icon for previews.
+## Credits
 
-To try something without touching your own library, set `RISE_DATA_DIR` to an empty folder.
+Rise Player is designed and developed by [Joseph Beattie (@josephbeattie)](https://github.com/josephbeattie).
 
-YouTube links need `yt-dlp` (`brew install yt-dlp`).
+It also uses these projects:
+
+- [mpv and libmpv](https://github.com/mpv-player/mpv) are the base of Rise Player, and the reason we can support so many file types.
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) is used for links and music videos.
+- [Unison](https://github.com/better-lyrics/unison), [lrcmux](https://lrcmux.dev) and [LRCLIB](https://github.com/tranxuanthang/lrclib) provide lyrics.
+- [MusicBrainz](https://musicbrainz.org) and the [Cover Art Archive](https://coverartarchive.org) provide CD info, artwork and song credits.
+- [libimobiledevice](https://libimobiledevice.org) is used for iPhones and iPods.
+
+Our icon was designed by [itsDevBlaze](https://github.com/itsDevBlaze).
+
+## Licensing
+
+This is free software with no warranty of any kind. Sorry :(
+
+We use the [GPL License V3](https://github.com/raynedotstudio/rise-player-windows/blob/main/docs/LICENSE). libmpv and the libraries it needs have their own licenses, which are included in the app.
+
+## Notes
+
+*1 - Apple Music needs an active subscription and Spotify needs Premium. Rise Player is not affiliated with Apple or Spotify.
+
+*2 - Descriptions for playlists will only be kept on export when using the .xspf format, as the other formats don't support them.
+
+*3 - YouTube links need yt-dlp to be installed. You can get it with `brew install yt-dlp`.

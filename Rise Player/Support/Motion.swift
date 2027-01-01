@@ -36,30 +36,39 @@ enum Motion {
         move(layer, from: CATransform3DScale(CATransform3DMakeTranslation(across, up, 0), scale, scale, 1), seconds)
     }
 
-    private static func move(_ layer: CALayer, from start: CATransform3D, _ seconds: Double) {
+    private static func move(_ layer: CALayer, from start: CATransform3D, _ seconds: Double, after delay: Double = 0) {
         let animation = CABasicAnimation(keyPath: "transform")
         animation.fromValue = start
         animation.toValue = CATransform3DIdentity
         animation.isAdditive = true
         animation.duration = seconds
         animation.timingFunction = settling
+        wait(animation, delay, layer)
         layer.add(animation, forKey: nil)
     }
 
+    /// It is where it starts from until its turn comes.
+    private static func wait(_ animation: CAAnimation, _ delay: Double, _ layer: CALayer) {
+        guard delay > 0 else { return }
+        animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+        animation.fillMode = .backwards
+    }
+
     /// Lets it come in from a little aside, as far as `by` says, in the coordinates of what it is in.
-    static func slideIn(_ view: NSView, by: CGVector, fades: Bool = true, seconds: Double = 0.24) {
+    static func slideIn(_ view: NSView, by: CGVector, fades: Bool = true, seconds: Double = 0.24, after delay: Double = 0) {
         guard isOn, view.window != nil, let layer = view.layer else { return }
-        if by != .zero { move(layer, from: CATransform3DMakeTranslation(by.dx, by.dy, 0), seconds) }
-        if fades { appear(view, seconds: seconds) }
+        if by != .zero { move(layer, from: CATransform3DMakeTranslation(by.dx, by.dy, 0), seconds, after: delay) }
+        if fades { appear(view, seconds: seconds, after: delay) }
     }
 
     /// Fades in what is there already.
-    static func appear(_ view: NSView, seconds: Double = 0.2) {
+    static func appear(_ view: NSView, seconds: Double = 0.2, after delay: Double = 0) {
         guard isOn, view.window != nil, let layer = view.layer else { return }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.duration = seconds
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        wait(fade, delay, layer)
         layer.add(fade, forKey: "appear")
     }
 

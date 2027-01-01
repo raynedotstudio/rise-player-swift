@@ -170,6 +170,7 @@ class AreaButton: NSButton {
     @objc private func pressed() { pressing() }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
     override func draw(_ dirtyRect: NSRect) {}
+    override var toolTip: String? { didSet { Tips.watch(self) } }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill() }
 

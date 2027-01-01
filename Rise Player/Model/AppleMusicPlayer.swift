@@ -62,9 +62,7 @@ final class AppleMusicPlayer {
                 guard turn == self.turn else { throw CancellationError() }
             }
             if !plays {
-                let queue = try await Self.queue(for: path)
-                guard turn == self.turn else { throw CancellationError() }
-                try await start(queue, at: position, turn)
+                try await start(path, at: position, turn)
             }
         } catch let error where !(error is CancellationError) && !(error is Failure) {
             guard turn == self.turn else { throw CancellationError() }
@@ -81,21 +79,45 @@ final class AppleMusicPlayer {
         return heard
     }
 
-    /// MusicKit now and then never answers, mostly when a song is played again. It does once it is asked anew.
-    private func start(_ queue: ApplicationMusicPlayer.Queue, at position: Int64, _ turn: Int) async throws {
+    /// MusicKit now and then never answers, mostly when a song is played again, or says that it failed when it has just lost
+    /// its own connection to the system's player. Either way it does play once it is asked anew.
+    private func start(_ path: String, at position: Int64, _ turn: Int) async throws {
+        var failure: Error?
+        var queue = try await Self.queue(for: path)
+        guard turn == self.turn else { throw CancellationError() }
         for (attempt, limit) in [(1, 5.0), (2, 5), (3, 10)] {
-            player.queue = queue
-            var answered = try await answers("prepare", attempt, within: limit) { try await self.player.prepareToPlay() }
-            guard turn == self.turn else { throw CancellationError() }
-            if answered {
-                if position > 0 { player.playbackTime = Double(position) / 1000 }
-                answered = try await answers("play", attempt, within: limit) { try await self.player.play() }
+            do {
+                player.queue = queue
+                var answered = try await answers("prepare", attempt, within: limit) { try await self.player.prepareToPlay() }
+                guard turn == self.turn else { throw CancellationError() }
+                if answered {
+                    if position > 0 { player.playbackTime = Double(position) / 1000 }
+                    answered = try await answers("play", attempt, within: limit) { try await self.player.play() }
+                    guard turn == self.turn else { throw CancellationError() }
+                }
+                if answered { return }
+                failure = nil
+            } catch let error where (error as NSError).domain == "MPMusicPlayerControllerErrorDomain" {
+                guard turn == self.turn else { throw CancellationError() }
+                Self.log.error("MusicKit failed: \(error.localizedDescription, privacy: .public), attempt \(attempt)")
+                failure = error
+            }
+            player.stop()
+            if failure != nil, attempt < 3 {
+                // It says no more than that it failed, also of a song that the listener's country does not have under this number.
+                let was = Self.number[path], answer = await Self.lookUp(path)
+                guard turn == self.turn else { throw CancellationError() }
+                if answer == .missing { throw Failure(words: "Apple Music doesn’t have this song in your country.") }
+                if case .other(let own)? = answer, own != was {
+                    queue = try await Self.queue(for: path)
+                    guard turn == self.turn else { throw CancellationError() }
+                    continue
+                }
+                try? await Task.sleep(for: .seconds(0.5 * Double(attempt)))
                 guard turn == self.turn else { throw CancellationError() }
             }
-            if answered { return }
-            player.stop()
         }
-        throw Failure(words: "Apple Music isn’t answering. Try again in a moment.")
+        throw failure ?? Failure(words: "Apple Music isn’t answering. Try again in a moment.")
     }
 
     private static let log = Logger(subsystem: "studio.rayne.rise.player", category: "music")
@@ -148,21 +170,34 @@ final class AppleMusicPlayer {
         return queue
     }
 
+    /// The number that was last played for a path.
+    private static var number: [String: String] = [:]
+
+    private static func lookUp(_ path: String) async -> AppleStore.Answer? {
+        guard let id = await catalogueNumber(path) else { return nil }
+        return await AppleStore.look(up: id, details(path))
+    }
+
+    private static func details(_ path: String) -> OnlinePlayback.Details? { Streaming.shared.call(OnlinePlayback.Details.self, "openingDetails", ["path": path]) }
+
+    /// The number of a song in the catalogue, also for one of the listener's library.
+    private static func catalogueNumber(_ path: String) async -> String? {
+        guard path.hasPrefix(songPrefix) else { return nil }
+        let id = String(path.dropFirst(songPrefix.count))
+        return id.hasPrefix("i.") ? await Streaming.shared.ask(String.self, "catalogSongId", ["libraryId": id]) : id
+    }
+
     /// MusicKit takes a song as Apple's servers describe it. All that it needs is the number; it finds the rest itself.
     /// So nothing has to be asked with a developer token.
     private static func song(_ path: String) async throws -> Song {
-        var id = String(path.dropFirst(songPrefix.count))
-        let details = Streaming.shared.call(OnlinePlayback.Details.self, "openingDetails", ["path": path])
-        if id.hasPrefix("i.") {
-            // One of the listener's library. MusicKit plays few of those as such, but the catalogue has most of them.
-            if let known = await Streaming.shared.ask(String.self, "catalogSongId", ["libraryId": id]) {
-                id = known
-            } else if let details, let own = await inLibrary(details) {
-                return own
-            } else {
-                throw Failure(words: "This song of your library couldn’t be found in Apple Music. Check in Settings that you’re signed in.")
-            }
+        let details = details(path)
+        guard var id = await catalogueNumber(path) else {
+            // MusicKit plays few of the library as such, but the catalogue has most of them.
+            if let details, let own = await inLibrary(details) { return own }
+            throw Failure(words: "This song of your library couldn’t be found in Apple Music. Check in Settings that you’re signed in.")
         }
+        id = AppleStore.number(for: id)
+        number[path] = id
         return try item(["id": id, "type": "songs", "attributes": [
             "name": details?.title ?? "", "artistName": details?.artist ?? "", "albumName": details?.album ?? "", "genreNames": [String](),
             "durationInMillis": details?.duration ?? 0, "playParams": ["id": id, "kind": "song"],
@@ -198,7 +233,9 @@ final class AppleMusicPlayer {
         let turn = turn
         preparing = Task {
             dropFollowing()
-            guard let path, let song = try? await Self.song(path), !Task.isCancelled, turn == self.turn, next == path else { return }
+            // There is time to see whether the listener's country has it under this number.
+            if let path { _ = await Self.lookUp(path) }
+            guard let path, !Task.isCancelled, let song = try? await Self.song(path), !Task.isCancelled, turn == self.turn, next == path else { return }
             // Without it there is a short gap, as the app then opens the next one itself.
             do { try await player.queue.insert(song, position: .tail) } catch { if next == path { next = nil } }
             // It was changed while this one was added.

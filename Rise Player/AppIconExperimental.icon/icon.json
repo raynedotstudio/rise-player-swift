@@ -61,32 +61,50 @@
       "blur-material": 0.5
     },
     {
-      "name": "Beta",
+      "name": "Experimental",
       "layers": [
         {
           "fill-specializations": [
             {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.29020,0.33333,0.41961,1.00000",
+                  "srgb:0.19608,0.23137,0.30588,1.00000"
+                ]
+              }
+            },
+            {
               "appearance": "tinted",
               "value": {
                 "linear-gradient": [
-                  "srgb:0.70588,0.70588,0.70588,1.00000",
-                  "srgb:0.60392,0.60392,0.60392,1.00000"
+                  "srgb:0.30588,0.30588,0.30588,1.00000",
+                  "srgb:0.23529,0.23529,0.23529,1.00000"
                 ]
               }
             }
           ],
           "glass": false,
-          "image-name": "stripes.svg",
-          "name": "stripes"
+          "image-name": "checks.svg",
+          "name": "checks"
         },
         {
           "fill-specializations": [
             {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.55294,0.60000,0.68627,1.00000",
+                  "srgb:0.40392,0.45098,0.54118,1.00000"
+                ]
+              }
+            },
+            {
               "appearance": "tinted",
               "value": {
                 "linear-gradient": [
-                  "srgb:0.14902,0.14902,0.14902,1.00000",
-                  "srgb:0.09412,0.09412,0.09412,1.00000"
+                  "srgb:0.68235,0.68235,0.68235,1.00000",
+                  "srgb:0.58824,0.58824,0.58824,1.00000"
                 ]
               }
             }

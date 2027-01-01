@@ -187,6 +187,8 @@ class SongListPage: ScrollingPage, Finds, NSTableViewDataSource, NSTableViewDele
             view.show(songs[index], number: isAlbum ? songs[index].trackNumber : nil, shaded: row % 2 == 1, look)
             view.playing = state(songs[index])
             view.play = { [weak self] in self?.play(from: index) }
+            view.openArtist = { [weak self] in self?.openArtist(of: $0) }
+            view.openAlbum = { [weak self] in self?.openAlbum(of: $0) }
             return view
         case .heading(let group):
             let holder = NSView()
@@ -314,11 +316,16 @@ class SongListPage: ScrollingPage, Finds, NSTableViewDataSource, NSTableViewDele
     /// One song starts the list there. Several are what is wanted, and nothing else.
     private func playSelected() {
         let chosen = selected
-        if chosen.count > 1 { Player.shared.play(chosen.compactMap { songs[$0].paths.first }) } else if let first = chosen.first { play(from: first) }
+        if chosen.count > 1 { play(only: chosen) } else if let first = chosen.first { play(from: first) }
     }
 
     /// Plays the whole list, starting here.
     func play(from index: Int) { Player.shared.play(paths, at: index) }
+    func play(only chosen: [Int]) { Player.shared.play(chosen.compactMap { songs[$0].paths.first }) }
+
+    /// Where the names in a row lead.
+    func openArtist(of song: Entry) { if let first = Library.shared.recent()?.artists(of: song).first { Actions.openArtist(first) } }
+    func openAlbum(of song: Entry) { Actions.openAlbum(of: song) }
 
     func removeSelected() {}
     var canRemove: Bool { false }
@@ -327,10 +334,13 @@ class SongListPage: ScrollingPage, Finds, NSTableViewDataSource, NSTableViewDele
 
     private func menu() -> NSMenu? {
         guard let clicked = index(table.clickedRow) else { return nil }
-        let chosen = selected.contains(clicked) ? selected : [clicked]
+        return menu(of: selected.contains(clicked) ? selected : [clicked])
+    }
+
+    func menu(of chosen: [Int]) -> NSMenu? {
         let own = rowActions(chosen)
         return Actions.menu(chosen.map { songs[$0] }, play: { [weak self] in
-            chosen.count == 1 ? self?.play(from: clicked) : Player.shared.play(chosen.compactMap { self?.songs[$0].paths.first })
+            chosen.count == 1 ? self?.play(from: chosen[0]) : self?.play(only: chosen)
         }, arrange: own.arrange, remove: own.remove)
     }
 
@@ -465,6 +475,7 @@ final class SongRow: NSView {
     private var logoRoom: CGFloat = 0
     private var hovered = false { didSet { if hovered != oldValue { showPlaying() } } }
     var play: () -> Void = {}
+    var openArtist: (Entry) -> Void = { _ in }, openAlbum: (Entry) -> Void = { _ in }
     var playing = Playing.no { didSet { showPlaying() } }
 
     init() {
@@ -497,10 +508,10 @@ final class SongRow: NSView {
         title.stringValue = song.title
         artist.stringValue = song.artist
         artist.isHidden = !look.artist || song.artist.isEmpty
-        artist.open = { if let first = Library.shared.recent()?.artists(of: song).first { Actions.openArtist(first) } }
+        artist.open = { [weak self] in self?.openArtist(song) }
         album.stringValue = song.album
         album.isHidden = numbered || !look.album
-        album.open = { Actions.openAlbum(of: song) }
+        album.open = { [weak self] in self?.openAlbum(song) }
         genre.stringValue = song.genre
         genre.isHidden = !look.genre
         year.stringValue = song.year > 0 ? String(song.year) : ""
@@ -529,7 +540,7 @@ final class SongRow: NSView {
         number.isHidden = on || asks
         scrim.isHidden = cover.isHidden || !(on || asks)
         bars.colour = cover.isHidden ? Theme.accentForWords : .white
-        if asks { button.tint = cover.isHidden ? .labelColor : .white }
+        if asks { button.tint = cover.isHidden ? .controlInk : .white }
         setAccessibilityValue(on ? "Playing" : nil)
     }
 

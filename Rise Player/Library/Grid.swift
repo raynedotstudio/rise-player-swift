@@ -438,6 +438,8 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
 
 /// The heading of a group. A click shows the others, to go to.
 final class GroupHeading: NSButton {
+    override var toolTip: String? { didSet { Tips.watch(self) } }
+
     private var pressedIt: (NSView) -> Void = { _ in }
 
     convenience init(_ words: String, points: CGFloat = 18, _ pressed: @escaping (NSView) -> Void) {
@@ -641,6 +643,8 @@ final class Card: NSView, NSDraggingSource {
         if gradient == nil { layer?.insertSublayer(fade, at: 0) }
         gradient = fade
     }
+
+    override var toolTip: String? { didSet { Tips.watch(self) } }
 
     override func layout() {
         super.layout()

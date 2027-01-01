@@ -70,6 +70,17 @@ extension GridItem {
     }
 }
 
+@MainActor
+extension GridItem {
+    /// A playlist of the listener's library on a service.
+    static func streamed(_ playlist: OnlineItem, details: Set<CardDetail>) -> GridItem {
+        var item = GridItem.online(playlist)
+        if details.contains(.tracks), playlist.trackCount > 0 { item.subtitle = Format.count(playlist.trackCount, "item") }
+        item.source = playlist.provider == .spotify ? 4 : 2
+        return item
+    }
+}
+
 extension Format {
     static func stars(_ rating: Double) -> String {
         let full = Int(rating.rounded())
@@ -227,6 +238,31 @@ final class PlaylistsPage: GridPage {
     private let arranged = Arrangement.playlists()
     private var turn = 0
     override var arrangement: Arrangement? { arranged }
+    /// The ones in the listener's library on the services, kept for the next time the page opens.
+    private static var streamed: [OnlineItem] = []
+    private var asking: Task<Void, Never>?
+    private var asked: [Service]?
+
+    /// Without an answer, the ones that show already stay.
+    private func findStreamed() {
+        let services = Streaming.isOn ? Streaming.shared.services : []
+        // Once for every visit, and again when somebody signs in or out.
+        guard services != asked else { return }
+        asked = services
+        asking?.cancel()
+        asking = Task { [weak self] in
+            let found = !services.isEmpty ? await Streaming.shared.ask([OnlineItem].self, "libraryPlaylists") : []
+            guard let self, !Task.isCancelled, let found, found != Self.streamed else { return }
+            Self.streamed = found
+            reload()
+        }
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        asking?.cancel()
+        asked = nil
+    }
 
     override func loadView() {
         setHeader(PageHeader("Playlists", page: "playlists", symbol: "music.note.list", tools: [[
@@ -242,34 +278,58 @@ final class PlaylistsPage: GridPage {
 
     override func reload() {
         turn += 1
+        findStreamed()
+        let services = Set(Self.streamed.map(\.provider))
+        arranged.others = [Service.appleMusic, .spotify].filter(services.contains)
+        pageHeader?.refresh()
+        let source = arranged.hasSources ? arranged.source : nil
+        let streamed = Self.streamed.filter { source == nil || $0.provider.rawValue == source }, isOwn = source == nil || source == "local"
         let turn = turn, sort = arranged.sort, by = arranged.group, down = arranged.groupsDescend
         Task {
             // The files of all playlists are read for this.
-            let (rows, covers, groups) = await Task.detached { () -> ([PlaylistSummary], [[String]], (groups: [RowGroup], letters: [JumpLetter])) in
-                var rows = Playlists.summaries()
-                let favourites = rows.filter { Playlists.isFavourites($0.playlist) }
-                rows.removeAll { Playlists.isFavourites($0.playlist) }
+            let (rows, covers, groups) = await Task.detached { () -> ([Row], [[String]], (groups: [RowGroup], letters: [JumpLetter])) in
+                var rows = (isOwn ? Playlists.summaries() : []).map(Row.own) + streamed.map(Row.streamed)
+                let favourites = rows.filter(\.isFavourites)
+                rows.removeAll(where: \.isFavourites)
                 rows.sort { a, b in
-                    if sort.by == "trackCount", a.trackCount != b.trackCount { return a.trackCount < b.trackCount }
-                    return a.playlist.name.localizedStandardCompare(b.playlist.name) == .orderedAscending
+                    if sort.by == "trackCount", a.count != b.count { return a.count < b.count }
+                    return a.name.localizedStandardCompare(b.name) == .orderedAscending
                 }
                 if sort.descending { rows.reverse() }
                 // The favourites lead, however the others go.
                 rows = favourites + rows
-                let entries = rows.map { Entry(title: $0.playlist.name, album: "", artist: "", genre: "", year: 0, trackNumber: 0, trackCount: $0.trackCount, createdMs: 0, modifiedMs: 0,
-                                               durationMs: $0.durationMs, fileName: "", paths: [], isVideo: false) }
-                return (rows, rows.map { $0.playlist.coverPath == nil ? Playlists.covers(of: Playlists.entries($0.playlist)) : [] },
-                        Groups.make(entries, by: by, section: .artists, descending: down))
+                let entries = rows.map { Entry(title: $0.name, album: "", artist: "", genre: "", year: 0, trackNumber: 0, trackCount: $0.count, createdMs: 0, modifiedMs: 0,
+                                               durationMs: 0, fileName: "", paths: [], isVideo: false, source: $0.source) }
+                return (rows, rows.map(\.covers), Groups.make(entries, by: by, section: .artists, descending: down))
             }.value
             guard turn == self.turn else { return }
             let shown = arranged.shown
+            let card = { (place: Int) -> GridItem in
+                switch rows[place] {
+                case .own(let one): .playlist(one, covers: covers[place], details: shown)
+                case .streamed(let one): .streamed(one, details: shown)
+                }
+            }
             let part = { [arranged] (title: String?, places: [Int]) in
-                GridSection(title: title, style: .card, items: places.map { .playlist(rows[$0], covers: covers[$0], details: shown) }, size: arranged.size,
+                GridSection(title: title, style: .card, items: places.map(card), size: arranged.size,
                             isHorizontal: arranged.layout == .horizontal, showsArt: shown.contains(.art), showsTitle: shown.contains(.title))
             }
             let sections = groups.groups.isEmpty ? [part(nil, Array(rows.indices))] : groups.groups.map { part($0.title, $0.rows) }
-            show(sections, jumps: groups.groups.isEmpty ? nil : groups.letters,
-                 empty: EmptyView("music.note.list", "No playlists yet", "Make one here, or import an M3U, M3U8, PLS or XSPF file.", button: commandButton("New Playlist…", "plus") { Actions.newPlaylist() }))
+            show(sections, jumps: groups.groups.isEmpty ? nil : groups.letters, empty: source != nil ? noMatches(arranged) :
+                 EmptyView("music.note.list", "No playlists yet", "Make one here, or import an M3U, M3U8, PLS or XSPF file.", button: commandButton("New Playlist…", "plus") { Actions.newPlaylist() }))
+        }
+    }
+
+    private enum Row {
+        case own(PlaylistSummary), streamed(OnlineItem)
+
+        var name: String { switch self { case .own(let one): one.playlist.name; case .streamed(let one): one.title } }
+        var count: Int { switch self { case .own(let one): one.trackCount; case .streamed(let one): one.trackCount } }
+        var source: Int { switch self { case .own: 1; case .streamed(let one): one.provider == .spotify ? 4 : 2 } }
+        var isFavourites: Bool { if case .own(let one) = self { Playlists.isFavourites(one.playlist) } else { false } }
+        var covers: [String] {
+            guard case .own(let one) = self, one.playlist.coverPath == nil else { return [] }
+            return Playlists.covers(of: Playlists.entries(one.playlist))
         }
     }
 }

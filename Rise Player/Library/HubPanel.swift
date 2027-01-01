@@ -344,7 +344,8 @@ final class HubPanel: NSViewController, PanelHost {
     }
 
     private func tint() {
-        let page = Theme.page(Player.shared.accent, dark: Theme.isDark(view), setting: "Look.SidebarTint") ?? .windowBackgroundColor
+        // Over the library it is a card like the system's own. Only on the page of what plays does it have the colours of that.
+        let page = (place?.panelItem == nil ? Theme.page(Player.shared.accent, dark: Theme.isDark(view), setting: "Look.SidebarTint") : nil) ?? .windowBackgroundColor
         // A sidebar shows what it is made of.
         let colour = isColumn ? .clear : page.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.86)
         if shade.colour != colour { shade.colour = colour }

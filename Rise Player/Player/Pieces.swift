@@ -3,6 +3,7 @@ import AppKit
 /// Controls that run a closure, for the player's panels and windows.
 final class ClosureSlider: NSSlider {
     private var moved: (Double) -> Void = { _ in }
+    override var toolTip: String? { didSet { Tips.watch(self) } }
 
     convenience init(_ name: String, _ range: ClosedRange<Double>, _ value: Double, step: Double = 0, moved: @escaping (Double) -> Void) {
         self.init(frame: .zero)

@@ -2,6 +2,8 @@ import AppKit
 
 /// Who the listener is, at the foot of the sidebar. It opens the accounts of the streaming services.
 final class ProfileButton: NSButton, NSPopoverDelegate {
+    override var toolTip: String? { didSet { Tips.watch(self) } }
+
     private var seen: Any?
     private(set) var popover: NSPopover?
     var isNarrow = false

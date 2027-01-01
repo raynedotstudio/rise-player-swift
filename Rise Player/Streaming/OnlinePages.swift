@@ -54,22 +54,29 @@ class OnlineHeroPage: ShelvesPage {
 
     /// What is told when nothing came.
     func nothing(_ words: String? = nil) -> NSView {
-        EmptyView("wifi.slash", "Couldn’t load this page", Streaming.isOnline ? words ?? OnlinePlayback.unreachable : OnlinePlayback.unreachable, button: commandButton("Try Again", "arrow.clockwise", primary: true) { [weak self] in
+        unreachablePage(words) { [weak self] in
             self?.isRead = false
             self?.reload()
-        })
+        }
     }
 
     /// Changes in the library do not change what a service says.
     var isRead = false
 }
 
-/// An album or playlist of a service.
-final class OnlineListPage: OnlineHeroPage {
+/// An album or playlist of a service, which looks like one of the library.
+final class OnlineListPage: HeroPage {
     private let item: OnlineItem
     private var tracks: [OnlineTrack] = []
-    override var findsIn: String? { item.kind == .album ? "Album" : "Playlist" }
-    override var tintSetting: String { item.kind == .album ? "Look.AlbumTint" : "Look.PlaylistTint" }
+    /// What plays them, once that is known.
+    private var playable: [String] = []
+    private var isRead = false
+    private var notes: String?
+    private var info: NSButton!
+    private let wheel = NSProgressIndicator()
+    private var isAlbumPage: Bool { item.kind == .album }
+    override var findsIn: String? { isAlbumPage ? "Album" : "Playlist" }
+    override var tintSetting: String { isAlbumPage ? "Look.AlbumTint" : "Look.PlaylistTint" }
 
     static func page(_ item: OnlineItem) -> CustomPage {
         CustomPage(id: "online.\(item.kind.rawValue).\(item.externalUrl ?? item.id)", title: item.title, symbol: item.symbol) { OnlineListPage(item) }
@@ -78,36 +85,92 @@ final class OnlineListPage: OnlineHeroPage {
     init(_ item: OnlineItem) {
         self.item = item
         super.init(nibName: nil, bundle: nil)
+        isAlbum = item.kind == .album
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
         let item = item
-        let more = PullButton("More", "ellipsis") { Online.menu(item, onPage: true).taken }
-        var add: NSButton!
-        add = commandButton("Add To", "plus") { [weak self] in
-            Task {
-                guard let tracks = self?.tracks, !tracks.isEmpty else { return }
-                NSMenu(Actions.addToMenu(await Player.shared.online.paths(of: tracks), name: item.title)).drop(from: add)
-            }
+        let add = PullButton("Add To", "plus") { [weak self] in Actions.addToMenu(self?.playable ?? [], name: item.title) }
+        let share = PullButton("Share", "square.and.arrow.up") {
+            OnlineLinks.items(title: item.title, artist: item.subtitle, kind: item.kind, path: item.externalUrl, service: item.provider).share
         }
+        info = commandButton("Info", "info.circle") { [weak self] in
+            guard let self, let notes else { return }
+            ReadingView.open(item.title, notes, from: info)
+        }
+        info.isHidden = true
+        let more = PullButton("More", "ellipsis") { Online.menu(item, onPage: true).taken }
         hero = HeroView(round: false, symbol: item.symbol, buttons: [
             commandButton("Play", "play.fill", primary: true) { [weak self] in self?.play() },
-            commandButton("Shuffle", "shuffle") { [weak self] in self?.play(shuffled: true) }, add, more,
+            commandButton("Shuffle", "shuffle") { [weak self] in self?.play(shuffled: true) }, add, share, info, more,
         ]) {
             guard item.kind == .album, !item.subtitle.isEmpty else { return }
-            RootViewController.current?.go(.custom(OnlineArtistPage.page(OnlineArtist(provider: item.provider, id: "", name: item.subtitle))))
+            Self.openArtist(item.subtitle, item.provider)
         }
+        header("Tracks")
         super.loadView()
-        hero.logos.show(item.provider == .spotify ? 4 : 2)
+        wheel.style = .spinning
+        wheel.controlSize = .regular
+        wheel.isDisplayedWhenStopped = false
+        view.add(wheel)
+        activate(wheel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor), wheel.topAnchor.constraint(equalTo: view.topAnchor, constant: hero.height + 60))
+        hero.logos.show(bit)
         tell(description: nil)
         show(picture: item.artworkUrl)
     }
 
+    /// The service in the core's bits.
+    private var bit: Int { item.provider == .spotify ? 4 : 2 }
+
+    private static func openArtist(_ name: String, _ service: Service) {
+        RootViewController.current?.go(.custom(OnlineArtistPage.page(OnlineArtist(provider: service, id: "", name: name))))
+    }
+
+    /// A picture at an address, or one of the files the core keeps.
+    private func show(picture: String?) {
+        guard let picture else { return }
+        if picture.hasPrefix("/") {
+            hero.show(art: nil, picture: picture)
+            follow(picture: picture)
+        } else {
+            hero.show(art: picture)
+            follow(art: picture)
+        }
+    }
+
+    // MARK: Playing
+
     private func play(at place: Int = 0, shuffled: Bool = false) {
         tracks.isEmpty ? Online.play(item, shuffled: shuffled) : Player.shared.online.play(tracks, at: place, shuffled: shuffled)
     }
+
+    override func play(from index: Int) { play(at: index) }
+    override func play(only chosen: [Int]) { Player.shared.online.play(chosen.map { tracks[$0] }) }
+
+    override func menu(of chosen: [Int]) -> NSMenu? {
+        guard chosen.count == 1 else { return super.menu(of: chosen) }
+        let track = tracks[chosen[0]]
+        return Online.menu(OnlineItem(id: track.appleMusicId ?? track.spotifyId ?? track.trackId ?? "", title: track.title, subtitle: track.artist, artworkUrl: track.artworkUrl,
+                                      externalUrl: Self.link(track), previewUrl: track.previewUrl, duration: track.duration, trackCount: 0, year: 0,
+                                      kind: track.isVideo ? .musicVideo : .track, provider: item.provider, album: track.album))
+    }
+
+    override func openArtist(of song: Entry) { Self.openArtist(song.artist, item.provider) }
+    override func openAlbum(of song: Entry) { if let path = song.paths.first { Online.openAlbum(of: path) } }
+
+    private static func path(_ track: OnlineTrack) -> String? { track.libraryPath ?? track.spotifyId.map { "spotify:track:" + $0 } ?? track.appleMusicId.map { "applemusic://song/" + $0 } }
+    private static func link(_ track: OnlineTrack) -> String? { path(track).flatMap { (try? Core.call("media.publicLink", ["path": $0])).flatMap(Core.object) as? String } }
+
+    /// A song of the service, as a row of the library has it.
+    private func entry(_ track: OnlineTrack, _ place: Int) -> Entry {
+        Entry(title: track.title, album: track.album, artist: track.artist, genre: "", year: isAlbumPage ? item.year : 0, trackNumber: place + 1, trackCount: 0, createdMs: 0, modifiedMs: 0,
+              durationMs: track.duration, rating: nil, fileName: "", paths: [Self.path(track)].compactMap { $0 }, isVideo: track.isVideo, elsewhere: nil,
+              artworkUrl: track.artworkUrl ?? item.artworkUrl, source: bit, inLibrary: nil, section: .songs)
+    }
+
+    // MARK: Reading it
 
     private func tell(description: String?, name: String? = nil, by curator: String? = nil) {
         let length = tracks.reduce(0) { $0 + $1.duration }
@@ -120,53 +183,47 @@ final class OnlineListPage: OnlineHeroPage {
     private struct Playlist: Decodable { var name: String; var curator: String; var description: String; var artworkUrl: String? }
     private struct More: Decodable { var service: [OnlineAlbum] }
 
+    /// Changes in the library do not change what a service says, so it is asked once.
     override func reload() {
         guard !isRead else { return }
         isRead = true
-        isWorking = true
+        wheel.startAnimation(nil)
         Task {
-            defer { isWorking = false }
-            guard Streaming.isOn, let link = item.externalUrl else { return show([], empty: nothing("Streaming is turned off.")) }
+            defer { wheel.stopAnimation(nil) }
+            guard Streaming.isOn, let link = item.externalUrl else { return show([], empty: unreachablePage("Streaming is turned off.") { [weak self] in self?.again() }) }
             let found = await Streaming.shared.ask(Found.self, "collection", ["url": link])
-            guard let found, !found.tracks.isEmpty else {
-                // Trying again would not help.
-                if found != nil, Streaming.isOnline, item.provider == .appleMusic, !StreamingAccounts.signedIn.contains(.appleMusic) {
-                    return show([], empty: EmptyView("person.crop.circle", "Sign in to see this", OnlinePlayback.words(for: found?.problem, link: link),
-                                                     button: commandButton("Sign In…", "person.crop.circle", primary: true) { StreamingAccounts.show() }))
-                }
-                return show([], empty: nothing(found.map { OnlinePlayback.words(for: $0.problem, link: link) } ?? OnlinePlayback.unreachable))
-            }
+            guard let found, !found.tracks.isEmpty else { return show([], empty: nothing(found.map { OnlinePlayback.words(for: $0.problem, link: link) }, link)) }
             tracks = found.tracks
-            if item.artworkUrl == nil, item.kind == .album { show(picture: tracks[0].artworkUrl) }
+            if item.artworkUrl == nil, isAlbumPage { show(picture: tracks[0].artworkUrl) }
             tell(description: nil)
-            if item.kind == .album { addVideo(tracks) }
-            let songs = OnlineShelf(nil, .list, tracks.enumerated().map { place, track in card(track, place) })
-            show([songs], empty: nil)
-            isWorking = false
-            if item.kind == .album { await addMore(songs, link) } else { await addDetails(link) }
+            let songs = tracks.enumerated().map { entry($1, $0) }
+            show(songs, empty: nil)
+            wheel.stopAnimation(nil)
+            hero.show(grid: isAlbumPage ? [] : songs)
+            Task { playable = await Player.shared.online.paths(of: tracks) }
+            if isAlbumPage {
+                addVideo()
+                await addMore(link)
+            } else {
+                await addDetails(link)
+            }
         }
     }
 
-    private func card(_ track: OnlineTrack, _ place: Int) -> GridItem {
-        let play = { [weak self] in self?.play(at: place) ?? () }
-        let artist = item.kind == .album && track.artist == item.subtitle ? "" : track.artist
-        let length = track.duration > 0 ? Format.time(track.duration) : ""
-        let service = item.provider
-        let single = OnlineItem(id: track.appleMusicId ?? track.spotifyId ?? track.trackId ?? "", title: track.title, subtitle: track.artist, artworkUrl: track.artworkUrl,
-                                externalUrl: Self.link(track), previewUrl: track.previewUrl, duration: track.duration, trackCount: 0, year: 0,
-                                kind: track.isVideo ? .musicVideo : .track, provider: service, album: track.album)
-        var card = GridItem(title: track.title, subtitle: artist + "\t" + length, art: item.kind == .album ? nil : track.artworkUrl ?? item.artworkUrl, symbol: "", open: play, play: play,
-                            menu: { Online.menu(single) })
-        card.words = track.artist + "\n" + track.album
-        return card
+    private func again() {
+        isRead = false
+        reload()
     }
 
-    private static func link(_ track: OnlineTrack) -> String? {
-        let path = track.spotifyId.map { "spotify:track:" + $0 } ?? track.appleMusicId.map { "applemusic://song/" + $0 }
-        return path.flatMap { (try? Core.call("media.publicLink", ["path": $0])).flatMap(Core.object) as? String }
+    private func nothing(_ problem: String?, _ link: String) -> NSView {
+        // Trying again would not help.
+        if problem != nil, Streaming.isOnline, item.provider == .appleMusic, !StreamingAccounts.signedIn.contains(.appleMusic) {
+            return EmptyView("person.crop.circle", "Sign in to see this", problem ?? "", button: commandButton("Sign In…", "person.crop.circle", primary: true) { StreamingAccounts.show() })
+        }
+        return unreachablePage(problem) { [weak self] in self?.again() }
     }
 
-    private func addVideo(_ tracks: [OnlineTrack]) {
+    private func addVideo() {
         Task { if let video = await LivingCovers.album(item.title, artist: item.subtitle, url: item.externalUrl, pixels: 480) {
             hero.show(video: video)
             if Settings.shared.bool("Look.AlbumTint") { hero.show(header: video) }
@@ -179,16 +236,34 @@ final class OnlineListPage: OnlineHeroPage {
         if item.artworkUrl == nil { show(picture: details.artworkUrl) }
     }
 
-    private func addMore(_ songs: OnlineShelf, _ link: String) async {
-        async let notes = ServiceInfo.notes(album: item.title, artist: item.subtitle, url: link)
+    private func addMore(_ link: String) async {
+        async let told = ServiceInfo.album(item.title, artist: item.subtitle, url: link)
         let catalog = Library.shared.current()
         let others = await Streaming.shared.ask(More.self, "moreAlbums", ["title": item.title, "artist": item.subtitle, "url": link], with: .some(catalog))?.service ?? []
-        if let notes = await notes.flatMap(ServiceInfo.plain) { tell(description: notes) }
+        let page = await told
+        if let text = page?.notes, let plain = ServiceInfo.plain(text) {
+            notes = text
+            info.isHidden = false
+            tell(description: plain.replacingOccurrences(of: "\n", with: " "))
+        }
         let paths = [link] + tracks.compactMap { $0.appleMusicId.map { "applemusic://song/" + $0 } }
         let films = await Streaming.shared.ask([OnlineItem].self, "albumVideos", ["title": item.title, "artist": item.subtitle, "paths": paths]) ?? []
-        guard !others.isEmpty || !films.isEmpty else { return }
-        show([songs, OnlineShelf("Music videos", .wide, films.map { .online($0, in: films) }), OnlineShelf("More albums by this artist", .cards(160), others.map { .online(OnlineItem($0)) })], empty: nil)
+        let credits = AlbumCredits(page?.credits?.lines ?? [], width: table.bounds.width)
+        footer([credits.isEmpty ? nil : credits, films.isEmpty ? nil : Shelf("Music videos", films.map { .online($0, in: films) }, .wide),
+                others.isEmpty ? nil : Shelf("More albums by this artist", others.map { album in
+                    var card = GridItem.online(OnlineItem(album))
+                    if album.year > 0 { card.subtitle = String(album.year) }
+                    return card
+                })].compactMap { $0 })
+        show(songs, empty: nil)
     }
+}
+
+/// What is told when nothing came.
+@MainActor
+func unreachablePage(_ words: String?, again: @escaping () -> Void) -> NSView {
+    EmptyView("wifi.slash", "Couldn’t load this page", Streaming.isOnline ? words ?? OnlinePlayback.unreachable : OnlinePlayback.unreachable,
+              button: commandButton("Try Again", "arrow.clockwise", primary: true, action: again))
 }
 
 /// All items of a shelf that was cut short.

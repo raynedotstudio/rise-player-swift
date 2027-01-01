@@ -24,11 +24,11 @@ check_closed() {
 }
 check_closed
 
-# The build number says how finished it is, and with that what it looks like. See "Versions" in the README.
+# The build number says how finished it is, and with that what it looks like. See "Versions" in docs/BUILD.md.
 version="$(sed -n 's/.*MARKETING_VERSION = \([0-9.]*\);.*/\1/p' "$project/project.pbxproj" | head -1)"
 case "${version##*.}" in
-  1??) art=alpha-wordmark icon=AppIconAlpha ;;
-  2??) art=preview-wordmark icon=AppIconBeta ;;
+  1??) art=experimental-wordmark icon=AppIconExperimental ;;
+  2??) art=preview-wordmark icon=AppIconPreview ;;
   *) art=release-wordmark icon=AppIcon ;;
 esac
 
