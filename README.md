@@ -32,7 +32,7 @@ Rise Player is built with AppKit to feel at home on the Mac. It uses Liquid Glas
 - Support for 360 videos. Drag to look around.
 - A pop-out player that stays on top of your other windows.
 - Edit metadata for songs, albums, artists and videos, or convert them to other file types.
-- Play and rip audio CDs, and see what's on your iPod and other devices.
+- Play and rip audio CDs.
 - Play links from Apple Music, Spotify and YouTube.*3
 - Casting, crossfade, an equaliser, chapters and keyboard shortcuts.
 

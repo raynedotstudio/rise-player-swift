@@ -12,9 +12,15 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 from="${RISE_EXTENSIONS_DIR:-$root/../rise-player-extensions}"
 [ -x "$from/mac/build.sh" ] || { echo "error: clone rise-player-extensions beside this repository, or set RISE_EXTENSIONS_DIR"; exit 1; }
 core="${RISE_CORE_DIR:-$root/../rise-player-core}"
+# Device Support isn't ready yet, so it's left out.
+names=()
+for folder in "$from"/extensions/*/mac; do
+  name="$(basename "$(dirname "$folder")")"
+  [ "$name" = "device-support" ] || names+=("$name")
+done
 # Xcode's own settings are for the app.
 env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="${TMPDIR:-/tmp}" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
-  RISE_CORE_DIR="$core" RISE_EXTENSIONS_OUT="$to" "$from/mac/build.sh"
+  RISE_CORE_DIR="$core" RISE_EXTENSIONS_OUT="$to" "$from/mac/build.sh" "${names[@]}"
 for folder in "$to"/*; do
   name="$(basename "$folder")"
   cp "$from/extensions/$name/manifest.json" "$folder/"

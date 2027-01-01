@@ -413,7 +413,7 @@ final class ExtensionsView: ToolList {
         add.bezelStyle = .push
         let browse = ActionButton(title: "Browse Extensions…", image: nil) { ExtensionCatalogue.show() }
         browse.bezelStyle = .push
-        super.init(.extensionsChanged, buttons: [browse, add], hint: "Lyrics, visualisers, editing info and tags, converting, and devices all come as extensions. They end in .rmpx and are signed by Rise.")
+        super.init(.extensionsChanged, buttons: [browse, add], hint: "Lyrics, visualisers, editing info and tags, and converting all come as extensions. They end in .rmpx and are signed by Rise.")
     }
 
     required init?(coder: NSCoder) { fatalError() }
