@@ -1,5 +1,5 @@
 <div align="center">
-    <img src="https://github.com/raynedotstudio/github-resources/blob/main/branding/rise/icon_player.png"
+    <img src="https://github.com/raynedotstudio/github-resources/blob/main/branding/rise/icons/app/release/macos.png"
         title="Rise Player" alt="Rise Player logo" width="128" />
     <h1>Rise Player for macOS</h1>
     <p>
