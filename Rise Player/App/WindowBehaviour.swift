@@ -32,6 +32,7 @@ final class WindowBehaviour {
         Player.shared.$now.receive(on: RunLoop.main).sink { [weak self] _ in self?.dress() }.store(in: &follow)
         // Whoever plays it from the Dock or the keyboard has taken over.
         Player.shared.$isPlaying.sink { [weak self] isIt in if isIt { self?.pausedByMinimising = false } }.store(in: &follow)
+        centre.publisher(for: .pageTitled).sink { [weak self] _ in self?.dress() }.store(in: &follow)
         centre.publisher(for: NSWindow.didMiniaturizeNotification, object: window).sink { [weak self] _ in self?.minimised(true) }.store(in: &follow)
         centre.publisher(for: NSWindow.didDeminiaturizeNotification, object: window).sink { [weak self] _ in self?.minimised(false) }.store(in: &follow)
     }
@@ -53,7 +54,14 @@ final class WindowBehaviour {
         window.level = settings.bool("Window.OnTop") ? .floating : .normal
         let now = Player.shared.now
         let words = now.map { [$0.title, $0.artist].filter { !$0.isEmpty }.joined(separator: " – ") }
-        window.title = settings.bool("Window.SongInTitle") ? words ?? "Rise Player" : "Rise Player"
+        // The page is what the window is about, once its own title is out of sight. The song goes below that, or has the whole title.
+        let song = settings.bool("Window.SongInTitle") ? words : nil
+        let (page, isShown) = (window.contentViewController as? RootViewController)?.windowTitle ?? ("Rise Player", false)
+        let title = isShown ? page : song ?? page, subtitle = isShown ? song ?? "" : ""
+        if window.title != title { window.title = title }
+        if window.subtitle != subtitle { window.subtitle = subtitle }
+        let visibility: NSWindow.TitleVisibility = isShown ? .visible : .hidden
+        if window.titleVisibility != visibility { window.titleVisibility = visibility }
     }
 
     // MARK: In the Dock
@@ -103,4 +111,9 @@ final class Backdrop: NSView {
             return made.withAlphaComponent(share)
         }
     }
+}
+
+extension Notification.Name {
+    /// The window may be about something else now.
+    static let pageTitled = Notification.Name("pageTitled")
 }

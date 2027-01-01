@@ -16,7 +16,7 @@ class OnlineHeroPage: ShelvesPage {
                  hero.trailingAnchor.constraint(equalTo: holder.trailingAnchor), hero.bottomAnchor.constraint(equalTo: holder.bottomAnchor))
         setHeader(holder, height: hero.height)
         super.loadView()
-        if !isBelow { StickyBar.attach(hero, to: scroll, in: view) }
+        if !isBelow { HeroTop.attach(hero, to: scroll, of: self) }
         // The page is made before it is in the window, whose light or dark can also change later.
         look = view.observe(\.effectiveAppearance) { [weak self] _, _ in MainActor.assumeIsolated { self?.paint() } }
         paint()
@@ -84,8 +84,8 @@ final class OnlineListPage: OnlineHeroPage {
 
     override func loadView() {
         let item = item
-        var more: NSButton!, add: NSButton!
-        more = commandButton("More", "ellipsis") { Online.menu(item, onPage: true).drop(from: more) }
+        let more = PullButton("More", "ellipsis") { Online.menu(item, onPage: true).taken }
+        var add: NSButton!
         add = commandButton("Add To", "plus") { [weak self] in
             Task {
                 guard let tracks = self?.tracks, !tracks.isEmpty else { return }
@@ -210,7 +210,7 @@ final class OnlineMorePage: ShelvesPage {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        setHeader(PageHeader(name, buttons: []))
+        setHeader(PageHeader(name))
         super.loadView()
     }
 

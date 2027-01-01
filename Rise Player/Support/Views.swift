@@ -259,38 +259,33 @@ final class CoverView: NSView {
     }
 }
 
-/// A borderless button with a symbol, that lights up under the pointer.
+/// A button with a symbol, whose border the system shows under the pointer, as in the bars of its own apps.
 class IconButton: NSButton {
-    private var hovered = false { didSet { if hovered != oldValue { soften() } } }
-    private let side: CGFloat
     private let points: CGFloat
     private var handler: () -> Void
-    var isOn = false {
-        didSet {
-            contentTintColor = isOn ? Theme.accentForWords : tint
-            isOn == oldValue ? needsDisplay = true : soften()
-        }
-    }
+    /// What it stands for is on, or open.
+    var isOn = false { didSet { paint() } }
     private var name = ""
-    /// What it looks like next fades in over what it looks like now.
-    private func soften() {
-        Motion.crossfade(self, seconds: 0.15)
-        needsDisplay = true
+    var tint: NSColor = .labelColor { didSet { paint() } }
+
+    /// Without a colour of its own it has the one that the system gives the symbols of such buttons.
+    private func paint() {
+        state = isOn ? .on : .off
+        let plain = symbol(name, points, .medium), colour = isOn ? Theme.accentForWords : tint
+        image = colour == .labelColor ? plain : plain.withSymbolConfiguration(.init(pointSize: points, weight: .medium).applying(.init(paletteColors: [colour]))) ?? plain
     }
-    var tint: NSColor = .labelColor { didSet { contentTintColor = isOn ? Theme.accentForWords : tint } }
 
     init(_ name: String, _ help: String, side: CGFloat = 34, points: CGFloat = 15, action: @escaping () -> Void) {
-        self.side = side
         self.points = points
         handler = action
         super.init(frame: .zero)
-        isBordered = false
-        bezelStyle = .regularSquare
+        setButtonType(.pushOnPushOff)
+        bezelStyle = .accessoryBarAction
+        controlSize = side < 27 ? .small : side < 31 ? .regular : .large
+        showsBorderOnlyWhileMouseInside = true
         imagePosition = .imageOnly
-        wantsLayer = true
         target = self
         self.action = #selector(pressed)
-        contentTintColor = tint
         set(name, help)
         size(side, side)
     }
@@ -299,9 +294,9 @@ class IconButton: NSButton {
 
     func set(_ name: String, _ help: String) {
         if self.name != name {
-            if !self.name.isEmpty { soften() }
+            if !self.name.isEmpty { Motion.crossfade(self, seconds: 0.15) }
             self.name = name
-            image = symbol(name, points, .medium)
+            paint()
         }
         self.help = help
         dress()
@@ -322,54 +317,38 @@ class IconButton: NSButton {
     @objc func pressed() {
         Motion.bounce(self)
         handler()
+        // A press alone turns nothing on.
+        state = isOn ? .on : .off
     }
     /// What a secondary click on it opens, where that is not the menu of what it is on.
     var secondary: (() -> NSMenu?)?
     override func menu(for event: NSEvent) -> NSMenu? { secondary?() ?? super.menu(for: event) }
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
-    // With Keyboard Navigation on, Tab comes here too.
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
 
     /// The key may have been changed since.
-    override func mouseEntered(with event: NSEvent) { hovered = true; dress() }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        if (hovered || isOn) && isEnabled {
-            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.16 : hovered ? 0.1 : 0.06).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
-        }
-        let colour = contentTintColor ?? tint
-        image?.draw(middleOf: bounds, isEnabled ? colour : colour.withAlphaComponent(0.3), in: self)
-    }
+    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); dress() }
 }
 
 /// The round accent button that plays and pauses. It springs up under the pointer.
 final class PlayButton: NSButton {
-    private let points: CGFloat
+    private let side: CGFloat
     private static let raised: CGFloat = 1.12
     private(set) var isRaised = false
     private var follow: Set<AnyCancellable> = []
 
-    init(side: CGFloat, points: CGFloat) {
-        self.points = points
+    init(side: CGFloat) {
+        self.side = side
         super.init(frame: .zero)
         isBordered = false
         imagePosition = .imageOnly
+        imageScaling = .scaleProportionallyUpOrDown
         wantsLayer = true
         target = self
         action = #selector(pressed)
         size(side, side)
         let player = Player.shared
         player.$isPlaying.sink { [weak self] in self?.show($0) }.store(in: &follow)
-        player.$accent.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &follow)
+        player.$accent.receive(on: RunLoop.main).sink { [weak self] _ in self?.paint() }.store(in: &follow)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -406,16 +385,19 @@ final class PlayButton: NSButton {
 
     private func show(_ playing: Bool) {
         if image != nil { Motion.crossfade(self, seconds: 0.18) }
-        image = symbol(playing ? "pause.fill" : "play.fill", points, .semibold)
+        self.playing = playing
+        paint()
         setAccessibilityLabel(playing ? "Pause" : "Play")
         toolTip = Shortcuts.tip(playing ? "Pause" : "Play", "playPause")
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    private var playing = false
+
+    /// The system's own symbol, in the colour of what plays.
+    private func paint() {
         let accent = Theme.accent
-        (isHighlighted ? accent.blended(withFraction: 0.15, of: .black) ?? accent : accent).setFill()
-        NSBezierPath(ovalIn: bounds).fill()
-        image?.draw(middleOf: bounds, accent.ink, in: self)
+        image = NSImage(systemSymbolName: playing ? "pause.circle.fill" : "play.circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: side * 0.9, weight: .regular).applying(.init(paletteColors: [accent.ink, accent])))
     }
 }
 
@@ -423,6 +405,8 @@ final class PlayButton: NSButton {
 @MainActor
 func commandButton(_ title: String, _ name: String, primary: Bool = false, action: @escaping () -> Void) -> NSButton {
     let button = ActionButton(title: " " + title, image: symbol(name, 12, .medium), handler: action)
+    button.name = title
+    button.symbolName = name
     button.bezelStyle = .push
     button.controlSize = .large
     button.imagePosition = .imageLeading
@@ -430,6 +414,32 @@ func commandButton(_ title: String, _ name: String, primary: Bool = false, actio
     button.setAccessibilityLabel(title)
     if primary { button.bezelColor = .controlAccentColor }
     return button
+}
+
+/// A pull-down button, whose items are made as it opens. Its first item is what the button itself says.
+final class PullButton: NSPopUpButton, NSMenuDelegate {
+    private(set) var name = ""
+    private(set) var symbolName = ""
+    private(set) var items: () -> [NSMenuItem] = { [] }
+
+    convenience init(_ name: String, _ symbolName: String, _ items: @escaping () -> [NSMenuItem]) {
+        self.init(frame: .zero, pullsDown: true)
+        (self.name, self.symbolName, self.items) = (name, symbolName, items)
+        bezelStyle = .push
+        controlSize = .large
+        autoenablesItems = false
+        addItem(withTitle: name)
+        itemArray.first?.image = symbol(symbolName, 12, .medium)
+        imagePosition = .imageLeading
+        menu?.delegate = self
+        setAccessibilityLabel(name)
+        toolTip = name
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        while menu.items.count > 1 { menu.removeItem(at: 1) }
+        items().forEach(menu.addItem)
+    }
 }
 
 /// How wide buttons are with their words. To ask one is slow, as it lays itself out for that, and each page asks
@@ -453,6 +463,8 @@ enum ButtonWidths {
 
 final class ActionButton: NSButton {
     private var handler: () -> Void = {}
+    fileprivate(set) var name = ""
+    fileprivate(set) var symbolName = ""
 
     convenience init(title: String, image: NSImage?, handler: @escaping () -> Void) {
         self.init(frame: .zero)
@@ -560,7 +572,19 @@ extension NSMenu {
         return left
     }
 
+    /// Its items, for another menu.
+    var taken: [NSMenuItem] {
+        let all = items
+        removeAllItems()
+        return all
+    }
+
     func drop(from view: NSView, above: Bool = false) {
+        // A button that is out of sight was pressed from the toolbar.
+        if view.visibleRect.isEmpty, view.window != nil {
+            popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            return
+        }
         popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped == above ? 0 : view.bounds.height + (view.isFlipped ? 4 : 0)), in: view)
     }
 }

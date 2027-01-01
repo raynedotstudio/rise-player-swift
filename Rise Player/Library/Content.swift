@@ -43,6 +43,23 @@ class PageViewController: NSViewController {
         }
     }
 
+    /// Its title at the top, for pages that have one.
+    var titleHeader: PageHeader? { nil }
+    /// The picture and the name at its top, for pages about one thing.
+    var heroTop: HeroTop?
+    /// Groups of items for the window's toolbar, and those of them that have nothing to do now.
+    var tools: [[NSToolbarItem]] { titleHeader?.tools ?? heroTop?.tools ?? [] }
+    var hiddenTools: Set<NSToolbarItem.Identifier> = []
+    func hide(_ item: NSToolbarItem, _ isOut: Bool) {
+        let was = hiddenTools
+        if isOut { hiddenTools.insert(item.itemIdentifier) } else { hiddenTools.remove(item.itemIdentifier) }
+        if hiddenTools != was { titleMoved() }
+    }
+    var titleText: String? { titleHeader?.text ?? heroTop?.name }
+    /// Its own title is out of sight.
+    var isNameAway: Bool { titleHeader?.isTitleAway ?? heroTop?.isShown ?? false }
+    func titleMoved() { RootViewController.current?.dressToolbar(for: self) }
+
     /// How it is sorted and shown, for the View menu.
     var arrangement: Arrangement? { nil }
     /// It is shown under the covers of Cover Flow, which have its picture and its name already.
@@ -91,7 +108,7 @@ final class ContentViewController: NSViewController {
         settings.filter { $0.hasPrefix("Privacy.") || $0.hasPrefix("Internet.") || $0 == "Library.SourceFilter" }
             .debounce(for: .milliseconds(50), scheduler: RunLoop.main).sink { [weak self] _ in self?.page?.reload() }.store(in: &follow)
         // A theme sets many at once, and one drawing does for all of them.
-        settings.filter { $0.hasPrefix("Look.") || $0.hasPrefix("Hub.WindowGlaze") || ["Hub.TitleIcon", "Hub.ButtonsBesideTitle", "Player.AdaptiveAppTheme", "Player.AccentColour"].contains($0) }
+        settings.filter { $0.hasPrefix("Look.") || $0.hasPrefix("Hub.WindowGlaze") || ["Hub.TitleIcon", "Player.AdaptiveAppTheme", "Player.AccentColour"].contains($0) }
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main).sink { [weak self] _ in
                 self?.page?.looksChanged()
                 self?.paint()
@@ -110,7 +127,7 @@ final class ContentViewController: NSViewController {
         tint.colour = Theme.glaze > 0 ? colour?.withAlphaComponent(Theme.glaze) : nil
         for part in page?.view.subviews ?? [] {
             (part as? PageHeader)?.glaze = tint.colour
-            (part as? StickyBar)?.glaze = tint.colour
+            (part as? HeroTop)?.glaze = tint.colour
         }
         if view.window?.appearance != page?.suited { view.window?.appearance = page?.suited }
     }

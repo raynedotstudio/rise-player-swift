@@ -158,7 +158,7 @@ final class TransportRow: NSView {
             return icon(name, help) { [weak self] in if let view = self?.buttons[control] { NSMenu.brief(items()).drop(from: view, above: true) } }
         }
         switch control {
-        case .play: return PlayButton(side: metrics.play, points: metrics.playPoints)
+        case .play: return PlayButton(side: metrics.play)
         case .skipBack: return holding(Self.arrow("gobackward", "Player.Seek.BackSeconds"), "Back " + seconds("Player.Seek.BackSeconds"), forward: false) { Player.shared.skip(forward: false) }
         case .skipForward: return holding(Self.arrow("goforward", "Player.Seek.ForwardSeconds"), "Forward " + seconds("Player.Seek.ForwardSeconds"), forward: true) { Player.shared.skip(forward: true) }
         case .previous:
@@ -252,18 +252,17 @@ class WordButton: NSButton {
     var points: CGFloat = 12
     var tint = NSColor.labelColor
     var pressing: () -> Void
-    private var hovered = false { didSet { needsDisplay = true } }
 
     init(_ help: String, _ action: @escaping () -> Void) {
         pressing = action
         super.init(frame: .zero)
-        isBordered = false
+        bezelStyle = .accessoryBarAction
+        showsBorderOnlyWhileMouseInside = true
         target = self
         self.action = #selector(pressed)
         toolTip = help
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -276,18 +275,6 @@ class WordButton: NSButton {
         setAccessibilityLabel(kind + words)
     }
 
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        if hovered || isHighlighted {
-            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.16 : 0.08).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
-        }
-        super.draw(dirtyRect)
-    }
 }
 
 /// How far it is and how long, as one button that switches to the time left.

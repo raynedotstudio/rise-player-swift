@@ -315,7 +315,7 @@ class GridPage: ScrollingPage, NSCollectionViewDataSource, NSCollectionViewDeleg
             view.addSubview(made, positioned: .above, relativeTo: scroll)
             made.translatesAutoresizingMaskIntoConstraints = false
             activate(made.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), made.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-                     made.topAnchor.constraint(equalTo: view.topAnchor, constant: 96), made.bottomAnchor.constraint(equalTo: view.bottomAnchor))
+                     made.topAnchor.constraint(equalTo: view.topAnchor, constant: 58), made.bottomAnchor.constraint(equalTo: view.bottomAnchor))
             self.flow = made
             DispatchQueue.main.async { [weak made] in
                 made?.takeFocus()

@@ -126,12 +126,13 @@ final class ExploreSource {
 /// What is new, on air and on stage at the services the listener is signed in to.
 final class ExplorePage: ShelvesPage {
     private let source = ExploreSource.shared
-    private let tabs = NSSegmentedControl()
-    private var services: NSButton!
-    private var place: NSButton!
-    private var refresh: NSButton!
+    /// Made anew for other parts.
+    private var tabs: ToolChoice?
+    private lazy var services = ToolMenu("Services", "square.stack.3d.up") { [weak self] in self?.serviceItems() ?? [] }
+    private lazy var place: ToolItem = ToolItem("Choose City…", "location") { [weak self] in if let self { CityPicker.show(from: self.place) } }
+    private lazy var refresh = ToolItem("Refresh", "arrow.clockwise") { [weak self] in self?.load(again: true) }
+    private lazy var signIn = ToolItem("Sign In…", "person.crop.circle") { StreamingAccounts.show() }
     private let notice = label("", 12, .regular, .secondaryLabelColor)
-    private var signIn: NSButton!
     private var shown: [ExploreSource.Tab] = []
     private static var open = ""
     private var tab: ExploreSource.Tab? { shown.first { $0.title == Self.open } ?? shown.first }
@@ -143,20 +144,8 @@ final class ExplorePage: ShelvesPage {
     static let page = CustomPage(id: "explore", title: "Explore", symbol: "safari", colourful: "explore") { ExplorePage(nibName: nil, bundle: nil) }
 
     override func loadView() {
-        services = commandButton("Services", "square.stack.3d.up") { [weak self] in self?.chooseService() }
-        place = commandButton("Choose City…", "location") { [weak self] in self.map { CityPicker.show(from: $0.place) } }
-        refresh = commandButton("Refresh", "arrow.clockwise") { [weak self] in self?.load(again: true) }
-        signIn = commandButton("Sign In…", "person.crop.circle") { StreamingAccounts.show() }
-        tabs.segmentStyle = .automatic
-        tabs.trackingMode = .selectOne
-        tabs.controlSize = .large
-        tabs.target = self
-        tabs.action = #selector(chooseTab)
-        tabs.setAccessibilityLabel("Parts of Explore")
-        tabs.setContentCompressionResistancePriority(.init(400), for: .horizontal)
         notice.lineBreakMode = .byTruncatingTail
-        let header = PageHeader("Explore", page: "explore", symbol: "safari", buttons: [tabs], ends: [signIn, place, services, refresh])
-        setHeader(header)
+        setHeader(PageHeader("Explore", page: "explore", symbol: "safari", tools: tools(of: [])))
         super.loadView()
         let center = NotificationCenter.default
         for name in [ExploreSource.changed, ConcertPlace.changed] {
@@ -187,19 +176,20 @@ final class ExplorePage: ShelvesPage {
         defer { pageHeader?.refresh() }
         shown = source.tabs
         let isOut = source.shown.isEmpty
-        tabs.isHidden = isOut || shown.count < 2
-        refresh.isHidden = isOut
-        services.isHidden = source.signedIn.count < 2
-        services.title = " " + (source.shown.count > 1 ? "Everything Together" : source.shown.first?.name ?? "Services")
-        services.image = ServiceLogo.image(source.shown, 14) ?? symbol("square.stack.3d.up", 12, .medium)
-        place.isHidden = isOut || tab?.id != "concerts"
-        place.title = " " + ConcertPlace.name
-        signIn.isHidden = true
-        tabs.segmentCount = shown.count
-        for (index, tab) in shown.enumerated() {
-            tabs.setLabel(tab.title, forSegment: index)
-            tabs.setSelected(tab == self.tab, forSegment: index)
+        let names = isOut || shown.count < 2 ? [] : shown.map(\.title)
+        if names != tabNames {
+            tabNames = names
+            pageHeader?.tools = tools(of: names)
+            titleMoved()
         }
+        if let tabs, let now = shown.firstIndex(where: { $0 == tab }) { tabs.selected = now }
+        hide(refresh, isOut)
+        hide(services, source.signedIn.count < 2)
+        services.toolTip = source.shown.count > 1 ? "From Everything Together" : "From \(source.shown.first?.name ?? "")"
+        services.image = ServiceLogo.image(source.shown, 16) ?? NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "Services")
+        hide(place, isOut || tab?.id != "concerts")
+        place.toolTip = "Concerts near \(ConcertPlace.name)"
+        hide(signIn, true)
         if isOut {
             notice.stringValue = ""
             pageHeader?.extra = nil
@@ -214,19 +204,25 @@ final class ExplorePage: ShelvesPage {
                          button: commandButton("Sign In…", "person.crop.circle", primary: true) { StreamingAccounts.show() })
     }
 
-    @objc private func chooseTab() {
-        guard shown.indices.contains(tabs.selectedSegment) else { return }
-        Self.open = shown[tabs.selectedSegment].title
+    private var tabNames: [String] = []
+
+    private func tools(of names: [String]) -> [[NSToolbarItem]] {
+        tabs = names.isEmpty ? nil : ToolChoice("Parts of Explore", names.map { ($0, nil) }) { [weak self] in self?.choose(tab: $0) }
+        return [tabs.map { [$0.item] } ?? [], [signIn, place, services, refresh]].filter { !$0.isEmpty }
+    }
+
+    private func choose(tab index: Int) {
+        guard shown.indices.contains(index) else { return }
+        Self.open = shown[index].title
         goToTop()
         display()
         load()
     }
 
-    private func chooseService() {
+    private func serviceItems() -> [NSMenuItem] {
         let source = source
-        var items = [ActionItem("Everything Together", "square.stack.3d.up", on: source.shown.count > 1) { source.show(nil) }]
-        items += source.signedIn.map { service in ActionItem(service.name, on: source.shown == [service]) { source.show(service) }.logo(service.rawValue) }
-        NSMenu(items).drop(from: services)
+        let all = [ActionItem("Everything Together", "square.stack.3d.up", on: source.shown.count > 1) { source.show(nil) }]
+        return all + source.signedIn.map { service in ActionItem(service.name, on: source.shown == [service]) { source.show(service) }.logo(service.rawValue) }
     }
 
     private func load(again: Bool = false) {
@@ -265,7 +261,7 @@ final class ExplorePage: ShelvesPage {
         notice.stringValue = words ?? ""
         notice.toolTip = words
         pageHeader?.extra = words == nil ? nil : notice
-        signIn.isHidden = !["signIn", "sessionExpired"].contains(feed.notice ?? "")
+        hide(signIn, !["signIn", "sessionExpired"].contains(feed.notice ?? ""))
         pageHeader?.refresh()
         show(feed.sections.map { OnlineShelf($0) }, empty: EmptyView("safari", "Nothing here", words ?? "There is nothing to show here right now."))
     }

@@ -26,7 +26,6 @@ final class Arrangement {
     private(set) var group: GroupBy
     private(set) var groupsDescend: Bool
     private(set) var layout: CardLayout
-    private weak var layouts: LayoutSwitch?
     private(set) var size: CardSize
     private(set) var shown: Set<CardDetail>
     private(set) var showsFlowPage: Bool
@@ -179,7 +178,7 @@ final class Arrangement {
         kept.keep("Rows", new == .horizontal)
         kept.keep("Flow", new == .flow)
         // The menu bar changes it too.
-        layouts?.refresh()
+        refreshTools()
         looksChanged()
     }
 
@@ -319,98 +318,53 @@ final class Arrangement {
         ]
     }
 
-    // MARK: Buttons
+    // MARK: The toolbar
 
-    /// Sort, filter and view, for the row at the top of the page.
-    func buttons() -> [NSView] {
-        var made: [NSView] = []
-        let sorting = PullButton("arrow.up.arrow.down", "Sort and group") { [unowned self] in
-            hasGroups ? sortItems() + [.separator(), submenu("Group By", nil, groupItems())] : sortItems()
+    private weak var sorting: ToolMenu?
+    private weak var filtering: ToolMenu?
+    private var layouts: ToolChoice?
+
+    /// Sort, filter and view, for the toolbar of the window.
+    func tools() -> [[NSToolbarItem]] {
+        let sorting = ToolMenu("Sort", "arrow.up.arrow.down") { [weak self] in
+            guard let self else { return [] }
+            return hasGroups ? sortItems() + [.separator(), submenu("Group By", nil, groupItems())] : sortItems()
         }
-        sorting.words = { [unowned self] in "Sort By: \(sortTitle)" }
-        made.append(sorting)
+        self.sorting = sorting
+        var first: [NSToolbarItem] = [sorting]
         if section != nil {
-            let filtering = PullButton("line.3.horizontal.decrease", "Filter") { [unowned self] in filterItems() }
-            filtering.words = { [unowned self] in isFiltered ? filterTitle : "Filter" }
-            made.append(filtering)
+            let filtering = ToolMenu("Filter", "line.3.horizontal.decrease") { [weak self] in self?.filterItems() ?? [] }
+            self.filtering = filtering
+            first.append(filtering)
         }
-        if hasLayouts {
-            weak var anchor: NSButton?
-            let button = commandButton("View", "slider.horizontal.3") { [unowned self] in
-                guard let anchor else { return }
-                let popover = NSPopover()
-                popover.behavior = .transient
-                popover.contentViewController = ViewOptions(self)
-                popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-            }
-            anchor = button
-            button.toolTip = "View options"
-            button.setAccessibilityLabel("View options")
-            made.append(button)
+        defer { refreshTools() }
+        guard hasLayouts else { return [first] }
+        weak var place: NSToolbarItem?
+        let view = ToolItem("View Options", "slider.horizontal.3") { [weak self] in
+            guard let self, let place else { return }
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.contentViewController = ViewOptions(self)
+            popover.show(relativeTo: place)
         }
-        if hasLayouts {
-            let switching = LayoutSwitch(self)
-            layouts = switching
-            made.append(switching)
+        place = view
+        first.append(view)
+        let layouts = ToolChoice("Layout", [("Vertical Tiles", "square.grid.2x2"), ("Horizontal Tiles", "rectangle.grid.1x2"), ("Cover Flow", "square.stack.3d.down.right")]) { [weak self] in
+            self?.choose(layout: CardLayout(rawValue: $0) ?? .vertical)
         }
-        return made
-    }
-}
-
-/// A button that opens a menu, made anew each time, and says what is chosen in it.
-final class PullButton: NSButton {
-    private var items: () -> [NSMenuItem] = { [] }
-    var words: () -> String = { "" } { didSet { refresh() } }
-
-    convenience init(_ name: String, _ help: String, _ items: @escaping () -> [NSMenuItem]) {
-        self.init(frame: .zero)
-        self.items = items
-        bezelStyle = .push
-        controlSize = .large
-        imagePosition = .imageLeading
-        imageHugsTitle = true
-        image = symbol(name, 12, .medium)
-        toolTip = help
-        target = self
-        action = #selector(open)
-        setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        self.layouts = layouts
+        return [first, [layouts.item]]
     }
 
-    func refresh() {
-        title = " " + words()
-        setAccessibilityLabel(words())
-    }
-
-    @objc private func open() { NSMenu(items()).drop(from: self) }
-}
-
-/// Tiles, rows or Cover Flow.
-final class LayoutSwitch: NSSegmentedControl {
-    private unowned let arrangement: Arrangement
-
-    init(_ arrangement: Arrangement) {
-        self.arrangement = arrangement
-        super.init(frame: .zero)
-        let choices = [("square.grid.2x2", "Vertical tiles"), ("rectangle.grid.1x2", "Horizontal tiles"), ("square.stack.3d.down.right", "Cover Flow")]
-        segmentCount = choices.count
-        trackingMode = .selectOne
-        controlSize = .large
-        for (place, (name, help)) in choices.enumerated() {
-            let picture = symbol(name, 12, .medium)
-            picture.accessibilityDescription = help
-            setImage(picture, forSegment: place)
-            setToolTip(help, forSegment: place)
-            setWidth(34, forSegment: place)
+    /// They say what is chosen.
+    func refreshTools() {
+        if let sorting { sorting.toolTip = "Sort By: \(sortTitle)" }
+        if let filtering {
+            filtering.toolTip = isFiltered ? "Filter: \(filterTitle)" : "Filter"
+            filtering.image = NSImage(systemSymbolName: isFiltered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease", accessibilityDescription: filtering.toolTip)
         }
-        target = self
-        action = #selector(pick)
-        setAccessibilityLabel("Layout")
-        refresh()
+        layouts?.selected = layout.rawValue
     }
-
-    required init?(coder: NSCoder) { fatalError() }
-    func refresh() { selectedSegment = arrangement.layout.rawValue }
-    @objc private func pick() { arrangement.choose(layout: CardLayout(rawValue: selectedSegment) ?? .vertical) }
 }
 
 /// How cards are shown, from the View button of a page.

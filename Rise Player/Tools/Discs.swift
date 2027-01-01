@@ -424,7 +424,7 @@ final class CDPage: SongListPage {
         isAlbum = true
         setHeader(hero, height: HeroView.height)
         super.loadView()
-        StickyBar.attach(hero, to: scroll, in: view)
+        HeroTop.attach(hero, to: scroll, of: self)
         hero.fade(into: .windowBackgroundColor)
         table.makeMenu = { [weak self] in self?.menu() }
         NotificationCenter.default.publisher(for: .discsChanged).sink { [weak self] _ in self?.reload() }.store(in: &follow)

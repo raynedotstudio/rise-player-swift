@@ -140,6 +140,8 @@ enum MainMenu {
         ], .view, after: 0)
     }
 
+    private static func usable(_ names: [String]) -> String? { names.first { root?.canUse(tool: $0) == true } }
+
     private static func playback() -> NSMenuItem {
         let play = command("playPause")
         (play as? ActionItem)?.refresh = { item in
@@ -148,6 +150,8 @@ enum MainMenu {
         }
         PlaybackMenu.shared.fixed = [
             play, command("stop", nil, "."), .separator(),
+            item("Play Everything on This Page", "", .command, { _ in usable(["Play All", "Play"]) != nil }) { usable(["Play All", "Play"]).map { root?.use(tool: $0) } },
+            item("Shuffle Everything on This Page", "", .command, { _ in usable(["Shuffle"]) != nil }) { root?.use(tool: "Shuffle") }, .separator(),
             command("next"), command("previous"), command("skipForward"), command("skipBack"), .separator(),
             command("volumeUp"), command("volumeDown"), command("mute"), .separator(),
         ]

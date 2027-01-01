@@ -30,10 +30,9 @@ final class AlbumPage: HeroPage {
             let album = album
             return Actions.menu([album], play: { Actions.play([album]) }, in: .page)
         }
-        var share: NSButton!
-        share = commandButton("Share", "square.and.arrow.up") { [weak self] in
-            guard let album = self?.album else { return }
-            NSMenu(OnlineLinks.services.map { id, title in ActionItem(title) { OnlineLinks.share(service: id, kind: "albums", title: album.title, artist: album.artist, path: nil) }.logo(id) }).drop(from: share)
+        let share = PullButton("Share", "square.and.arrow.up") { [weak self] in
+            guard let album = self?.album else { return [] }
+            return OnlineLinks.services.map { id, title in ActionItem(title) { OnlineLinks.share(service: id, kind: "albums", title: album.title, artist: album.artist, path: nil) }.logo(id) }
         }
         share.isHidden = !Streaming.isOn
         hero = HeroView(round: false, symbol: "square.stack", buttons: buttons(extra: [share, info, more])) { [weak self] in

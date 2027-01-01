@@ -65,10 +65,9 @@ final class ArtistPage: HeroPage {
         info.isHidden = true
         station = commandButton("Station", "dot.radiowaves.left.and.right") { [weak self] in self?.playStation() }
         station.isHidden = !StreamingAccounts.signedIn.contains(.appleMusic)
-        var add: NSButton!, share: NSButton!
-        add = commandButton("Add To", "plus") { [weak self] in NSMenu(Actions.addToMenu(self?.playable ?? [], name: self?.name)).drop(from: add) }
-        share = commandButton("Share", "square.and.arrow.up") { [name] in
-            NSMenu(OnlineLinks.services.map { id, title in ActionItem(title) { OnlineLinks.share(service: id, kind: "artists", title: name, artist: name, path: nil) }.logo(id) }).drop(from: share)
+        let add = PullButton("Add To", "plus") { [weak self] in Actions.addToMenu(self?.playable ?? [], name: self?.name) }
+        let share = PullButton("Share", "square.and.arrow.up") { [name] in
+            OnlineLinks.services.map { id, title in ActionItem(title) { OnlineLinks.share(service: id, kind: "artists", title: name, artist: name, path: nil) }.logo(id) }
         }
         share.isHidden = !Streaming.isOn
         let more = moreButton { [weak self] in

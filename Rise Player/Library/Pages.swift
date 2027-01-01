@@ -94,10 +94,7 @@ final class HomePage: GridPage {
     private var turn = 0
 
     override func loadView() {
-        setHeader(PageHeader("Home", page: "home", symbol: "house", buttons: [
-            openButton(),
-            commandButton("Clear Recently Played…", "clock.arrow.circlepath") { Actions.clearRecent() },
-        ], ends: arranged.buttons()))
+        setHeader(PageHeader("Home", page: "home", symbol: "house", tools: [[openTool(), ToolItem("Clear Recently Played…", "clock.arrow.circlepath") { Actions.clearRecent() }]], arrangement: arranged))
         super.loadView()
         arranged.changed = { [weak self] in
             self?.pageHeader?.refresh()
@@ -106,15 +103,12 @@ final class HomePage: GridPage {
         arranged.looksChanged = { [weak self] in self?.reload() }
     }
 
-    private func openButton() -> NSView {
-        let button = PullButton("folder", "Open files, a folder, an address or a disc") {
+    private func openTool() -> NSToolbarItem {
+        ToolMenu("Open", "folder", help: "Open files, a folder, an address or a disc") {
             [ActionItem("Open…", "folder") { Actions.open() }, ActionItem("Open Address…", "link") { Actions.openAddress() },
              ActionItem("Add Folder to Library…", "folder.badge.plus") { Actions.addFolder() }]
                 + (Places.discs.isEmpty ? [] : [.separator()] + Places.discs.map { disc in ActionItem(disc.title, disc.symbol) { RootViewController.current?.go(.custom(disc)) } })
         }
-        button.words = { "Open…" }
-        button.bezelColor = .controlAccentColor
-        return button
     }
 
     override func reload() {
@@ -180,10 +174,10 @@ final class SectionPage: GridPage {
 
     override func loadView() {
         let (title, name) = [Section.albums: ("Albums", "square.stack"), .artists: ("Artists", "music.microphone"), .videos: ("All Videos", "film")][section] ?? ("", "")
-        setHeader(PageHeader(title, page: section.rawValue, symbol: name, buttons: [
-            commandButton("Shuffle", "shuffle", primary: true) { [weak self] in Player.shared.play(self?.paths ?? [], shuffled: true) },
-            commandButton("Play All", "play") { [weak self] in Player.shared.play(self?.paths ?? []) },
-        ], ends: arranged.buttons()))
+        setHeader(PageHeader(title, page: section.rawValue, symbol: name, tools: [[
+            ToolItem("Play All", "play") { [weak self] in Player.shared.play(self?.paths ?? []) },
+            ToolItem("Shuffle", "shuffle") { [weak self] in Player.shared.play(self?.paths ?? [], shuffled: true) },
+        ]], arrangement: arranged))
         super.loadView()
         arranged.changed = { [weak self] in
             self?.pageHeader?.refresh()
@@ -235,10 +229,9 @@ final class PlaylistsPage: GridPage {
     override var arrangement: Arrangement? { arranged }
 
     override func loadView() {
-        setHeader(PageHeader("Playlists", page: "playlists", symbol: "music.note.list", buttons: [
-            commandButton("New Playlist…", "plus", primary: true) { Actions.newPlaylist() },
-            commandButton("Import…", "square.and.arrow.down") { Actions.importPlaylist() },
-        ], ends: arranged.buttons()))
+        setHeader(PageHeader("Playlists", page: "playlists", symbol: "music.note.list", tools: [[
+            ToolItem("New Playlist…", "plus") { Actions.newPlaylist() }, ToolItem("Import Playlist…", "square.and.arrow.down") { Actions.importPlaylist() },
+        ]], arrangement: arranged))
         super.loadView()
         arranged.changed = { [weak self] in
             self?.pageHeader?.refresh()

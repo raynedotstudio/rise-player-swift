@@ -152,8 +152,6 @@ enum SettingsPane: String, CaseIterable {
             .page(.sidebar, "Arrange its pages and groups"),
             .page(.lists, "Corners, row height and columns"),
             .choice("Hub.TitleIcon", "Page title icon", "Shown to the left of the title at the top of a page", [("None", "None"), ("Regular", "Regular"), ("Colourful", "Colourful")]),
-            .choice("Hub.ButtonsBesideTitle", "Buttons beside the page title", "Automatic moves Shuffle, Play All, Sort and the like beside the title once you scroll down",
-                    [("Automatic", "Automatic"), ("Never", "Never"), ("Always", "Always")]),
             .font("App.Font", "Font", usual: "Default"),
             .button("Restart to use the new font", "Restart Now") { _ in Restart.now() }.shown { Typeface.needsRestart },
             .toggle("Look.Animations", "Animations", "Always off while macOS reduces motion"),

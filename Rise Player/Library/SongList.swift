@@ -626,10 +626,10 @@ final class SongsPage: SongListPage {
     override var arrangement: Arrangement? { arranged }
 
     override func loadView() {
-        setHeader(PageHeader("Songs", page: "songs", symbol: "music.note", buttons: [
-            commandButton("Shuffle", "shuffle", primary: true) { [weak self] in Player.shared.play(self?.paths ?? [], shuffled: true) },
-            commandButton("Play All", "play") { [weak self] in Player.shared.play(self?.paths ?? []) },
-        ], ends: arranged.buttons()))
+        setHeader(PageHeader("Songs", page: "songs", symbol: "music.note", tools: [[
+            ToolItem("Play All", "play") { [weak self] in Player.shared.play(self?.paths ?? []) },
+            ToolItem("Shuffle", "shuffle") { [weak self] in Player.shared.play(self?.paths ?? [], shuffled: true) },
+        ]], arrangement: arranged))
         super.loadView()
         arranged.changed = { [weak self] in
             self?.pageHeader?.refresh()

@@ -82,6 +82,7 @@ class ShelvesPage: PageViewController, Finds, NSCollectionViewDataSource, NSColl
     }
 
     func setHeader(_ header: PageHeader) { pageHeader = header }
+    override var titleHeader: PageHeader? { pageHeader }
 
     func setHeader(_ view: NSView, height: CGFloat) {
         header = view
@@ -124,6 +125,7 @@ class ShelvesPage: PageViewController, Finds, NSCollectionViewDataSource, NSColl
         activate(pageHeader.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), pageHeader.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
                  pageHeader.topAnchor.constraint(equalTo: view.topAnchor), pageHeader.heightAnchor.constraint(equalToConstant: 240))
         pageHeader.resized = { [weak self] in self?.inset() }
+        pageHeader.titled = { [weak self] in self?.titleMoved() }
         scroll.contentView.postsBoundsChangedNotifications = true
         scrolling = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { if let self { self.pageHeader?.scrolled(self.scroll.contentView.bounds.minY + self.scroll.contentInsets.top) } }

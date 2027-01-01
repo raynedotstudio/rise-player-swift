@@ -24,9 +24,7 @@ final class HeroView: NSView {
     private let words = label("", 13, .regular, .secondaryLabelColor)
     private var shown: String?
     let buttons: HeroButtons
-    /// Keeps their place while they are in the bar at the top.
     private let place = NSView()
-    private var held: [NSLayoutConstraint] = []
     private let lift = NSView()
     private var video: LoopingCover?
     /// Which services it is on, over a corner of the cover.
@@ -34,18 +32,6 @@ final class HeroView: NSView {
     /// Told when its picture or title is another one.
     var changed: () -> Void = {}
     var titleText: String { title.stringValue }
-    /// Its picture and its name, which are in the bar at the top while that is shown.
-    var movable: (cover: NSView, name: NSView) { (lift, title.isHidden ? logo : title) }
-    /// Where the name is in the window, by the height of its first line.
-    var nameFrame: NSRect {
-        let name = movable.name
-        var frame = name.convert(name.bounds, to: nil)
-        if name === title, frame.height > 44 {
-            frame.origin.y = frame.maxY - 42
-            frame.size.height = 42
-        }
-        return frame
-    }
     /// How far down the title begins.
     var titleTop: CGFloat {
         let shown: NSView = title.isHidden ? logo : title
@@ -138,24 +124,15 @@ final class HeroView: NSView {
         }
     }
 
-    var holdsButtons = true {
-        didSet {
-            guard holdsButtons != oldValue else { return }
-            holdsButtons ? hold() : NSLayoutConstraint.deactivate(held)
-        }
-    }
-
     private func hold() {
         place.add(buttons)
-        held = [buttons.leadingAnchor.constraint(equalTo: place.leadingAnchor), buttons.trailingAnchor.constraint(equalTo: place.trailingAnchor),
-                buttons.centerYAnchor.constraint(equalTo: place.centerYAnchor)]
-        NSLayoutConstraint.activate(held)
-        needsLayout = true
+        activate(buttons.leadingAnchor.constraint(equalTo: place.leadingAnchor), buttons.trailingAnchor.constraint(equalTo: place.trailingAnchor),
+                 buttons.centerYAnchor.constraint(equalTo: place.centerYAnchor))
     }
 
     /// The buttons lose their words where there is no room for them.
     override func layout() {
-        if holdsButtons { buttons.fit(bounds.width - (isCompact ? 56 : 266)) }
+        buttons.fit(bounds.width - (isCompact ? 56 : 266))
         if let size = logoImage?.size, size.width > 0, size.height > 0 {
             let scale = min(min(420, max(bounds.width - 266, 80)) / size.width, 76 / size.height)
             logoSize[0].constant = size.width * scale
@@ -347,7 +324,7 @@ class HeroPage: SongListPage {
 
     override func loadView() {
         super.loadView()
-        if !isBelow { StickyBar.attach(hero, to: scroll, in: view) }
+        if !isBelow { HeroTop.attach(hero, to: scroll, of: self) }
         paint()
         watching = view.observe(\.effectiveAppearance) { [weak self] _, _ in MainActor.assumeIsolated { self?.paint() } }
     }
@@ -403,16 +380,13 @@ class HeroPage: SongListPage {
     }
 
     func buttons(extra: [NSView] = []) -> [NSView] {
-        var add: NSButton!
-        add = commandButton("Add To", "plus") { [weak self] in NSMenu(Actions.addToMenu(self?.paths ?? [])).drop(from: add) }
+        let add = PullButton("Add To", "plus") { [weak self] in Actions.addToMenu(self?.paths ?? []) }
         return [commandButton("Play", "play.fill", primary: true) { [weak self] in Player.shared.play(self?.paths ?? []) },
                 commandButton("Shuffle", "shuffle") { [weak self] in Player.shared.play(self?.paths ?? [], shuffled: true) }, add] + extra
     }
 
     func moreButton(_ menu: @escaping () -> NSMenu?) -> NSButton {
-        var more: NSButton!
-        more = commandButton("More", "ellipsis") { menu()?.drop(from: more) }
-        return more
+        PullButton("More", "ellipsis") { menu()?.taken ?? [] }
     }
 
     /// The hero, what comes between, and the title of the songs.

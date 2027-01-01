@@ -413,7 +413,7 @@ final class PopOutFace: NSView {
         let on = IconButton(TransportRow.arrow("goforward", "Player.Seek.ForwardSeconds"), "Forward " + help("Player.Seek.ForwardSeconds"), side: 34, points: 16) { Player.shared.skip(forward: true) }
         side = [back, previous, next, on]
         for (button, command) in [(shuffle, "shuffle"), (repeats, "repeat"), (next, "next"), (previous, "previous"), (back, "skipBack"), (on, "skipForward")] as [(IconButton?, String)] { button?.command = command }
-        for view in [shuffle!, back, previous, PlayButton(side: 54, points: 22), next!, on, repeats!] as [NSView] { buttons.addArrangedSubview(view) }
+        for view in [shuffle!, back, previous, PlayButton(side: 54), next!, on, repeats!] as [NSView] { buttons.addArrangedSubview(view) }
         buttons.detachesHiddenViews = true
         lyrics = IconButton("quote.bubble", "Lyrics", side: 30, points: 14) { [weak self] in self?.toggle(.lyrics) }
         queue = IconButton("list.bullet", "Queue", side: 30, points: 14) { [weak self] in self?.toggle(.queue) }

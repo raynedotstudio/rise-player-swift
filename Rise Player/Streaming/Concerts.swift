@@ -158,13 +158,13 @@ final class CityPicker: NSViewController, NSTableViewDataSource, NSTableViewDele
     private var found = ConcertPlace.cities
     private weak var popover: NSPopover?
 
-    static func show(from view: NSView) {
+    static func show(from item: NSToolbarItem) {
         let popover = NSPopover()
         let picker = CityPicker(nibName: nil, bundle: nil)
         picker.popover = popover
         popover.contentViewController = picker
         popover.behavior = .transient
-        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        popover.show(relativeTo: item)
     }
 
     override func loadView() {
@@ -303,8 +303,7 @@ final class ConcertPage: OnlineHeroPage {
         map = commandButton("Open Map", "map") { [weak self] in self?.concert?.mapUrl.map(Self.browse) }
         calendar = commandButton("Add to Calendar", "calendar.badge.plus") { [weak self] in self?.addToCalendar() }
         let item = item
-        var more: NSButton!
-        more = commandButton("More", "ellipsis") { Online.menu(item, onPage: true).drop(from: more) }
+        let more = PullButton("More", "ellipsis") { Online.menu(item, onPage: true).taken }
         hero = HeroView(round: false, symbol: "ticket", buttons: [tickets, calendar, map, station, more]) { [weak self] in
             guard let concert = self?.concert else { return }
             RootViewController.current?.go(.custom(OnlineArtistPage.page(OnlineArtist(provider: .appleMusic, id: concert.artistId ?? "", name: concert.artist))))

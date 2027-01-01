@@ -222,6 +222,14 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     var isSidebarShown: Bool { !side.isCollapsed }
     func canZoom(_ steps: Int) -> Bool { !isCovered && content.page?.canZoom(steps) == true }
     func zoom(_ steps: Int) { if canZoom(steps) { content.page?.zoom(steps) } }
+    /// Presses one of the page's own buttons in the toolbar, for the menu bar.
+    func canUse(tool name: String) -> Bool { !isCovered && tool(name) != nil }
+    func use(tool name: String) { (tool(name) as? ToolItem)?.pressed() }
+    private func tool(_ name: String) -> NSToolbarItem? {
+        guard let page = content.page else { return nil }
+        return page.tools.joined().first { $0.label == name && !page.hiddenTools.contains($0.itemIdentifier) }
+    }
+
     func toggleSidebar() { split.toggleSidebar(nil) }
 
     @objc func back() {
@@ -368,17 +376,50 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
 
     private var isCovered: Bool { isShowingPlayer || emptyPlayer != nil }
 
+    /// A page has other things to do, or its title is in sight again, or no more.
+    func dressToolbar(for page: PageViewController) { if page === content.page { clearToolbar(isCovered) } }
+
+    /// What the window is called, and whether that is to be seen in it.
+    var windowTitle: (words: String, isShown: Bool) { (content.page?.titleText ?? pageName, !isCovered && content.page?.isNameAway == true) }
+
+    private var pageName: String {
+        switch page {
+        case .custom(let page): page.title
+        case .album(let album): album.title
+        case .artist(let name): name
+        case .playlist(let playlist): playlist.name
+        default: "Rise Player"
+        }
+    }
+
+    private var pageItems: [NSToolbarItem.Identifier: NSToolbarItem] = [:]
+
+    /// The page's own items come between the title and the field to find things.
+    private func layTools() {
+        guard let toolbar else { return }
+        let groups = content.page?.tools ?? []
+        pageItems = Dictionary(uniqueKeysWithValues: groups.joined().map { ($0.itemIdentifier, $0) })
+        var wanted = Self.leading
+        for (place, group) in groups.enumerated() { wanted += (place > 0 ? [.space] : []) + group.map(\.itemIdentifier) }
+        wanted += Self.ends
+        if toolbar.itemIdentifiers != wanted { toolbar.itemIdentifiers = wanted }
+    }
+
     /// Over what plays there is nothing in it, but the title bar stays as tall, with the window's buttons where they are.
     /// In full screen it has no buttons, and would only lie over the picture.
     private func clearToolbar(_ isClear: Bool, fullScreen: Bool? = nil) {
         guard let toolbar, let window = view.window else { return }
+        layTools()
+        let page = content.page
         for item in toolbar.items {
             // The divider of a sidebar that is shut would be a line with nothing beside it, and not every page has something to find.
             let isOut = isClear || item.itemIdentifier == Self.trailing && besideItem.isCollapsed || item.itemIdentifier == Self.search && finds == nil
+                || page?.hiddenTools.contains(item.itemIdentifier) == true || page?.heroTop?.isOut(item.itemIdentifier) == true
             if item.isHidden != isOut { item.isHidden = isOut }
         }
         let isVisible = !isClear || !(fullScreen ?? window.styleMask.contains(.fullScreen))
         if toolbar.isVisible != isVisible { toolbar.isVisible = isVisible }
+        NotificationCenter.default.post(name: .pageTitled, object: nil)
         // It only knows its buttons again once they are back.
         if !isClear { DispatchQueue.main.async { toolbar.validateVisibleItems() } }
     }
@@ -399,12 +440,16 @@ final class RootViewController: NSViewController, NSToolbarDelegate, NSSearchFie
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, .toggleSidebar, .sidebarTrackingSeparator, Self.backItem, Self.forwardItem, .flexibleSpace, Self.search, Self.trailing]
+        Self.leading + Self.ends
     }
 
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
+    private static let leading: [NSToolbarItem.Identifier] = [.flexibleSpace, .toggleSidebar, .sidebarTrackingSeparator, backItem, forwardItem, .flexibleSpace]
+    private static let ends = [search, trailing]
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) + [.space] + pageItems.keys }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if let item = pageItems[id] { return item }
         if id == Self.search {
             let item = NSSearchToolbarItem(itemIdentifier: id)
             item.searchField.delegate = self

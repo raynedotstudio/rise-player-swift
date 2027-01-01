@@ -22,7 +22,9 @@ enum OnlineSearch {
 final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
     private var query: String
     private var genre: String?
-    private let field = SearchBox()
+    /// The field of the toolbar.
+    private let searchTool = NSSearchToolbarItem(itemIdentifier: .init("Page.Search"))
+    private let field = NSSearchField()
     /// A genre is a page about one thing too.
     var findsIn: String? { genre == nil ? nil : "Genre" }
     private var wanted = Wanted()
@@ -41,19 +43,18 @@ final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
         made.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return made
     }()
-    private lazy var sortButton: PullButton = {
+    private lazy var sortTool: ToolMenu = {
         let choices = [("title", "Title"), ("album", "Album"), ("artist", "Main Artist"), ("genre", "Genre"), ("year", "Release Year"), ("created", "Date Added")]
-        let made = PullButton("arrow.up.arrow.down", "Sort") { [unowned self] in
-            choices.map { by, title in ActionItem(title, on: self.sort.by == by) { self.choose(Sort(by: by, descending: self.sort.descending)) } } + [
+        return ToolMenu("Sort", "arrow.up.arrow.down") { [weak self] in
+            guard let self else { return [] }
+            return choices.map { by, title in ActionItem(title, on: self.sort.by == by) { self.choose(Sort(by: by, descending: self.sort.descending)) } } + [
                 .separator(), ActionItem("Ascending", on: !self.sort.descending) { self.choose(Sort(by: self.sort.by)) },
                 ActionItem("Descending", on: self.sort.descending) { self.choose(Sort(by: self.sort.by, descending: true)) },
             ]
         }
-        made.words = { [unowned self] in choices.first { $0.0 == self.sort.by }?.1 ?? "" }
-        return made
     }()
     private lazy var leaveButton = commandButton("Back to Search", "chevron.left") { [weak self] in self?.browse(nil) }
-    private lazy var shuffleButton = commandButton("Shuffle", "shuffle") { [weak self] in
+    private lazy var shuffleTool = ToolItem("Shuffle", "shuffle") { [weak self] in
         guard let genre = self?.genre else { return }
         Task {
             var scope = Scope()
@@ -77,7 +78,10 @@ final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
         field.delegate = self
         field.target = self
         field.action = #selector(typed)
-        setHeader(PageHeader("Search", page: "search", symbol: "magnifyingglass", buttons: [field]))
+        setHeader(PageHeader("Search", page: "search", symbol: "magnifyingglass", tools: [[shuffleTool, sortTool], [searchTool]]))
+        searchTool.searchField = field
+        searchTool.preferredWidthForSearchField = 260
+        searchTool.label = "Search"
         super.loadView()
         NotificationCenter.default.addObserver(self, selector: #selector(settingChanged(_:)), name: .settingChanged, object: nil)
     }
@@ -93,7 +97,8 @@ final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
     /// Ready to be typed in, with what is there chosen.
     func begin() {
         if genre != nil { browse(nil) }
-        view.window?.makeFirstResponder(field)
+        searchTool.beginSearchInteraction()
+        if field.currentEditor() == nil { field.window?.makeFirstResponder(field) }
     }
 
     func controlTextDidChange(_ obj: Notification) { typed() }
@@ -163,22 +168,20 @@ final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
 
     private func choose(_ new: Sort) {
         sort = new
-        sortButton.refresh()
         reload()
     }
 
     private func dress() {
         pageHeader?.text = genre ?? "Search"
-        field.isHidden = genre != nil
+        hide(searchTool, genre != nil)
+        hide(shuffleTool, genre == nil)
+        // Among everything the best comes first, and in a genre there is no best.
+        hide(sortTool, !isSearching || filter == "all" && genre == nil)
         guard isSearching else {
             pageHeader?.extra = nil
             return
         }
-        var views: [NSView] = genre == nil ? [] : [leaveButton, shuffleButton]
-        views.append(kindControl)
-        // Among everything the best comes first, and in a genre there is no best.
-        if filter != "all" || genre != nil { views.append(sortButton) }
-        let row = stack(.horizontal, 8, views)
+        let row = stack(.horizontal, 8, genre == nil ? [kindControl] : [leaveButton, kindControl])
         row.setClippingResistancePriority(.defaultLow, for: .horizontal)
         pageHeader?.extra = row
     }
@@ -372,9 +375,4 @@ final class SearchPage: GridPage, Finds, NSSearchFieldDelegate {
         _ = Settings.shared.call("searches.forget", ["search": text ?? NSNull()])
         NotificationCenter.default.post(name: .settingChanged, object: "Search.Recent")
     }
-}
-
-/// As wide as a header can lay it out, which goes by what a view asks for.
-private final class SearchBox: NSSearchField {
-    override var fittingSize: NSSize { NSSize(width: 320, height: 28) }
 }
