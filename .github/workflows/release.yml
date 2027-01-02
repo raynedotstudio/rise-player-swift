@@ -86,7 +86,7 @@ jobs:
 
     needs: draft
 
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
 
     steps:
@@ -114,6 +114,13 @@ jobs:
         mv rise-player-core ..
         if [ -d rise-player-extensions ]; then mv rise-player-extensions ..; fi
 
+    # The one that is used otherwise may be older.
+    - name: Use the newest Xcode
+      run: |
+        newest="$(ls -d /Applications/Xcode_*.app | grep -E '/Xcode_[0-9]+\.[0-9]+\.app$' | sort -V | tail -1)"
+        echo "DEVELOPER_DIR=$newest/Contents/Developer" >> "$GITHUB_ENV"
+        DEVELOPER_DIR="$newest/Contents/Developer" xcodebuild -version
+
     # It is only built again when the script or its patch is changed.
     - name: Keep libmpv
       uses: actions/cache@v4
@@ -138,6 +145,16 @@ jobs:
         scripts/make-dmg.sh
         mkdir -p "$RUNNER_TEMP/release"
         cp build/dmg/Rise-Player-*.dmg "$RUNNER_TEMP/release/"
+
+    - name: Keep the logs
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Logs
+        path: |
+          build/dmg/build.log
+          build/mpv-work/logs
+        if-no-files-found: ignore
 
     - name: Keep the downloads with this run
       uses: actions/upload-artifact@v4

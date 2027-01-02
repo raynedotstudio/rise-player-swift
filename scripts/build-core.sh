@@ -6,7 +6,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 core="${RISE_CORE_DIR:-$root/../rise-player-core}"
 out="$root/build/lib"
-export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Homebrew keeps rustup's cargo in a folder of its own.
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/opt/homebrew/opt/rustup/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 [ -f "$core/Cargo.toml" ] || { echo "error: clone rise-player-core beside this repository, or set RISE_CORE_DIR"; exit 1; }
 command -v cargo >/dev/null || { echo "error: Rust is needed to build the core: brew install rust"; exit 1; }
