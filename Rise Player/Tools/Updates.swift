@@ -44,13 +44,15 @@ final class Updates {
     }
 
     /// The newest release after `current`. Who has a finished version is only told of finished ones.
+    /// The version says which those are, as GitHub has previews as full releases.
     nonisolated static func newest(in data: Data, after current: String) -> Release? {
         struct Listed: Decodable { var tag_name: String; var html_url: String; var draft: Bool; var prerelease: Bool }
         let numbers = { (version: String) in version.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 } }
-        let own = numbers(current), takesEarly = own.count > 2 && own[2] < 300
+        let isEarly = { (version: [Int]) in version.count > 2 && version[2] < 300 }
+        let own = numbers(current), takesEarly = isEarly(own)
         let listed = ((try? JSONDecoder().decode([Listed].self, from: data)) ?? []).filter { !$0.draft && ($0.prerelease ? takesEarly : true) && $0.html_url.hasPrefix("https://github.com/") }
         let found = listed.map { Release(version: String($0.tag_name.drop { $0 == "v" || $0 == "V" }), page: $0.html_url) }
-        return found.filter { own.lexicographicallyPrecedes(numbers($0.version)) }.max { numbers($0.version).lexicographicallyPrecedes(numbers($1.version)) }
+        return found.filter { own.lexicographicallyPrecedes(numbers($0.version)) && (takesEarly || !isEarly(numbers($0.version))) }.max { numbers($0.version).lexicographicallyPrecedes(numbers($1.version)) }
     }
 
     private func announce(_ answer: Answer) {
