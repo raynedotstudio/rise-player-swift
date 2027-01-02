@@ -3,14 +3,17 @@
         title="Rise Player" alt="Rise Player logo" width="128" />
     <h1>Rise Player for macOS</h1>
     <p>
-        <b>Brings all your media to a whole new level. Now on the Mac!</b>
+        <b>Brings all your media to a whole new level. 27.1 Experimental is out now!</b>
     </p>
+    <img src="https://github.com/raynedotstudio/github-resources/raw/main/branding/rise/screenshot_banner_27.1_macos.png"
+        title="Rise Player" alt="Rise Player showing an album, a music library and Cover Flow" width="864" />
+    <br/><br/>
     <p>Part of the Rise Media suite of applications</p>
 </div>
 
 **Rise Player** brings all of your media to a whole new level. Whether it's videos, the music stored on your Mac, discs or your favourite streaming services, you'll love our player. One library for everything, with settings that are second to none.
 
-This is the Mac version of [Rise Player for Windows](https://github.com/raynedotstudio/rise-player-windows). It's a brand new app made just for macOS, and it uses the same [core](https://github.com/raynedotstudio/rise-player-core) as the Windows version to find and play your media. It's still experimental, so features and user interface elements may change. But as always, give your feedback and report issues as you find them! Enjoy.
+This is the Mac version of [Rise Player for Windows](https://github.com/raynedotstudio/rise-player-windows). It's a brand new app made just for macOS, and it uses the same [core](https://github.com/raynedotstudio/rise-player-core) as the Windows version to find and play your media. 27.1 Experimental is the first version we've released for the Mac, so features and user interface elements may change. But as always, give your feedback and report issues as you find them! Enjoy.
 
 ## Appearance & design
 
@@ -32,19 +35,26 @@ Rise Player is built with AppKit to feel at home on the Mac. It uses Liquid Glas
 - Support for 360 videos. Drag to look around.
 - A pop-out player that stays on top of your other windows.
 - Edit metadata for songs, albums, artists and videos, or convert them to other file types.
-- Play and rip audio CDs.
+- Play and rip audio CDs, and play DVDs and Blu-rays.
 - Play links from Apple Music, Spotify and YouTube.*3
 - Casting, crossfade, an equaliser, chapters and keyboard shortcuts.
 
 ## Downloads
 
-There isn't a download for the Mac just yet, but you can [build it yourself](/docs/BUILD.md). You'll need macOS 15 Sequoia or later and a Mac with Apple silicon.
+[Download 27.1 Experimental for Mac](https://github.com/raynedotstudio/rise-player-swift/releases)
+
+You'll need macOS 15 Sequoia or later and a Mac with Apple silicon. Open the DMG and drag Rise Player to your Applications folder.
+
+macOS will block it the first time, as it isn't signed with an Apple developer certificate. Try to open it once, then go to **System Settings > Privacy & Security** and select **Open Anyway**.
+
+You can also [build it yourself](/docs/BUILD.md).
 
 > [!NOTE]
-> Rise Player for macOS is still experimental, so features are subject to change and bugs may occur.
+> Rise Player for macOS is very experimental, so expect bugs, crashes and things that don't work yet. Features may change too.
 
 ## Help and documentation
 
+- [Help for the Mac](https://rayne.studio/rise/help/mac/)
 - [Building instructions](/docs/BUILD.md)
 - [Contributing](/docs/CONTRIBUTING.md)
 - [Privacy policy](/docs/PRIVACY.md)
