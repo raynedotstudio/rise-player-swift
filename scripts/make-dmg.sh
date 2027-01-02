@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds the app and puts it on a disk image, beside a shortcut to Applications: build/dmg/Rise-Player-<version>.dmg.
+# Set RISE_EMBED_EXTENSIONS to have extensions in it, as in embed-extensions.sh.
 # Finder lays the window out, so it has to be allowed to be scripted, and a window comes up for a moment.
 set -euo pipefail
 
@@ -38,7 +39,7 @@ rm -rf "$app"
 
 echo "Building Rise Player ${version}…"
 xcodebuild -project "$project" -scheme "Rise Player" -configuration Release -derivedDataPath "$root/build/dmg-build" \
-  ASSETCATALOG_COMPILER_APPICON_NAME="$icon" ${RISE_CORE_DIR:+RISE_CORE_DIR="$RISE_CORE_DIR"} build > "$out/build.log" 2>&1 \
+  ASSETCATALOG_COMPILER_APPICON_NAME="$icon" ${RISE_CORE_DIR:+RISE_CORE_DIR="$RISE_CORE_DIR"} ${RISE_EMBED_EXTENSIONS:+RISE_EMBED_EXTENSIONS="$RISE_EMBED_EXTENSIONS"} build > "$out/build.log" 2>&1 \
   || { tail -20 "$out/build.log"; echo "error: it did not build, see build/dmg/build.log"; exit 1; }
 codesign --verify --deep --strict "$app"
 

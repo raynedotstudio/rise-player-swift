@@ -1,0 +1,155 @@
+# Abstract:
+#   Makes a draft release when someone presses Run workflow: the next version number, the notes in
+#   docs/release-notes/next.md, and the disk image. It is never published by this. See "Releasing" in docs/BUILD.md.
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: What to release
+        type: choice
+        default: Preview
+        options:
+          - Experimental
+          - Preview
+          - Release
+          - Fix
+      lyrics:
+        description: Include the Lyrics extension
+        type: boolean
+        default: false
+      visualiser:
+        description: Include the Visualiser extension
+        type: boolean
+        default: false
+      metadata:
+        description: Include the Metadata Manager extension (Get Info and converting)
+        type: boolean
+        default: false
+      github:
+        description: Include the GitHub extension
+        type: boolean
+        default: false
+      try:
+        description: Only try it, without making a release
+        type: boolean
+        default: false
+
+run-name: ${{ inputs.try && 'Try' || 'Draft' }} ${{ inputs.kind }}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+
+  draft:
+    name: Draft
+
+    if: github.repository_owner == 'raynedotstudio'
+
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.draft.outputs.version }}
+      commit: ${{ steps.draft.outputs.commit }}
+
+    steps:
+
+    # Before anything is changed.
+    - name: Check that the extensions can be read
+      if: inputs.lyrics || inputs.visualiser || inputs.metadata || inputs.github
+      env:
+        HAS_KEY: ${{ secrets.RISE_EXTENSIONS_KEY != '' }}
+      run: |
+        if [ "$HAS_KEY" != true ]; then
+          echo "::error::Including extensions needs the secret RISE_EXTENSIONS_KEY. See Releasing in docs/BUILD.md."
+          exit 1
+        fi
+
+    - name: Checkout the repository
+      uses: actions/checkout@v4
+
+    - name: Make the draft
+      id: draft
+      env:
+        GH_TOKEN: ${{ github.token }}
+        KIND: ${{ inputs.kind }}
+        TRY: ${{ inputs.try }}
+      run: python3 .github/scripts/release.py
+
+  build:
+    name: Build
+
+    needs: draft
+
+    runs-on: macos-26
+    timeout-minutes: 90
+
+    steps:
+
+    - name: Checkout the repository
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.draft.outputs.commit }}
+    - name: Checkout the core
+      uses: actions/checkout@v4
+      with:
+        repository: raynedotstudio/rise-player-core
+        path: rise-player-core
+    # These are private, so this needs a deploy key that can read them.
+    - name: Checkout the extensions
+      if: inputs.lyrics || inputs.visualiser || inputs.metadata || inputs.github
+      uses: actions/checkout@v4
+      with:
+        repository: raynedotstudio/rise-player-extensions
+        path: rise-player-extensions
+        ssh-key: ${{ secrets.RISE_EXTENSIONS_KEY }}
+    # Checkout only writes inside the workspace.
+    - name: Put them beside the app
+      run: |
+        mv rise-player-core ..
+        if [ -d rise-player-extensions ]; then mv rise-player-extensions ..; fi
+
+    # It is only built again when the script or its patch is changed.
+    - name: Keep libmpv
+      uses: actions/cache@v4
+      with:
+        path: build/mpv
+        key: libmpv-${{ hashFiles('scripts/build-mpv.sh', 'scripts/mpv-airplay.patch') }}
+
+    - name: Build
+      env:
+        LYRICS: ${{ inputs.lyrics }}
+        VISUALISER: ${{ inputs.visualiser }}
+        METADATA: ${{ inputs.metadata }}
+        GITHUB_EXTENSION: ${{ inputs.github }}
+      run: |
+        names=()
+        if [ "$LYRICS" = true ]; then names+=(lyrics); fi
+        if [ "$VISUALISER" = true ]; then names+=(visualiser); fi
+        if [ "$METADATA" = true ]; then names+=(advanced-metadata-manager); fi
+        if [ "$GITHUB_EXTENSION" = true ]; then names+=(github); fi
+        export RISE_EMBED_EXTENSIONS="${names[*]:-NO}"
+        echo "Extensions in the app: $RISE_EMBED_EXTENSIONS"
+        scripts/make-dmg.sh
+        mkdir -p "$RUNNER_TEMP/release"
+        cp build/dmg/Rise-Player-*.dmg "$RUNNER_TEMP/release/"
+
+    - name: Keep the downloads with this run
+      uses: actions/upload-artifact@v4
+      with:
+        name: Rise Player for Mac
+        path: ${{ runner.temp }}/release
+        if-no-files-found: error
+
+    - name: Add the downloads to the draft
+      if: ${{ !inputs.try }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ needs.draft.outputs.version }}
+      run: gh release upload "v$VERSION" "$RUNNER_TEMP"/release/* --clobber

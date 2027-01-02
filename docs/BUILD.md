@@ -40,11 +40,11 @@ libmpv isn't in the repository. The script downloads it and what it needs, check
 
 Lyrics, visualisers, Get Info and converting are extensions. A build has none of them until you install them in **Settings > Components**.
 
-To have them inside a build instead, such as when you're working on them, clone rise-player-extensions into the same folder and set `RISE_EMBED_EXTENSIONS` to `YES` in the target's build settings. Please don't commit that change. To make your own, see the [extensions document](https://github.com/raynedotstudio/rise-player-extensions/blob/main/docs/EXTENSIONS.md).
+To have them inside a build instead, such as when you're working on them, clone rise-player-extensions into the same folder and set `RISE_EMBED_EXTENSIONS` to `YES` in the target's build settings, or to the folders of the ones you want, like `lyrics visualiser`. Please don't commit that change. To make your own, see the [extensions document](https://github.com/raynedotstudio/rise-player-extensions/blob/main/docs/EXTENSIONS.md).
 
 ### Disk images
 
-To make a disk image to install the app from, run `scripts/make-dmg.sh`. It puts `Rise-Player-<version>.dmg` in `build/dmg/`, with the icon and background that go with the version.
+To make a disk image to install the app from, run `scripts/make-dmg.sh`. It puts `Rise-Player-<version>.dmg` in `build/dmg/`, with the icon and background that go with the version. For one with extensions in it, run `RISE_EMBED_EXTENSIONS="lyrics visualiser" scripts/make-dmg.sh`.
 
 ## If you change the core
 
@@ -73,6 +73,34 @@ You'll find them in:
 - **Extensions:** `manifest.json` for each extension, in [rise-player-extensions](https://github.com/raynedotstudio/rise-player-extensions)
 
 Builds from Xcode have the icon in **Primary App Icon Set Name**, which is the experimental one for now, so change it along with the version. `AppIcon.icon`, `AppIconPreview.icon` and `AppIconExperimental.icon` open in Icon Composer.
+
+## Releasing
+
+Whenever you change something that people would notice, add a line about it to `docs/release-notes/next.md`. Group new features under headings like `### Streaming`, and leave anything you don't need empty, as it's taken out. For your own title, put it on the first line, like `# Introducing 27.1 Preview!`, with an introduction under it if you want one.
+
+When you're ready to release:
+
+1. Open [the Release workflow](https://github.com/raynedotstudio/rise-player-swift/actions/workflows/release.yml) and select **Run workflow**.
+2. Choose what to release, and tick the extensions you want inside the app. People can install the rest themselves.
+3. Open the draft in [releases](https://github.com/raynedotstudio/rise-player-swift/releases) and wait for the `.dmg` to be added, then check everything.
+4. Publish it. Nobody can see it until then.
+
+| Choice | What you get, if it's January 2027 |
+| --- | --- |
+| Experimental | 27.1 Experimental 1, or the next one |
+| Preview | 27.1 Preview 1, or the next one |
+| Release | 27.1 |
+| Fix | 27.1.1, or the next one. This stays on the month of the release it fixes |
+
+To test it first, tick **Only try it, without making a release**. It shows you the notes and builds the app as it is now, and you can download that from the workflow run. Nothing is changed or released.
+
+The workflow changes the version in the app, moves the notes to a file named after it, and commits both to the branch you ran it from. Known issues stay in `next.md` for the next release, so remove the ones you've fixed.
+
+The banner comes from `branding/rise` in [github-resources](https://github.com/raynedotstudio/github-resources), named like `27.1_preview_header_release.png`, or `27.1_header_release.png` for a full release.
+
+If you push more code before publishing, run the workflow again with the same choice. It builds the newer code and replaces the downloads in the draft, but leaves the notes alone. If only the build failed, you can select **Re-run failed jobs** instead.
+
+To include extensions, the workflow needs the secret `RISE_EXTENSIONS_KEY`, which is a deploy key that can read rise-player-extensions. You don't need it for a release without any.
 
 ## Core updates
 
