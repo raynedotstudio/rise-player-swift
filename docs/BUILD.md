@@ -96,7 +96,7 @@ To test it first, tick **Only try it, without making a release**. It shows you t
 
 The workflow changes the version in the app, moves the notes to a file named after it, and commits both to the branch you ran it from. Known issues stay in `next.md` for the next release, so remove the ones you've fixed.
 
-The banner comes from `branding/rise` in [github-resources](https://github.com/raynedotstudio/github-resources), named like `27.1_preview_header_release.png`, or `27.1_header_release.png` for a full release.
+The banner comes from `branding/rise` in [github-resources](https://github.com/raynedotstudio/github-resources), named like `27.1_preview_header_release_macos.png`, or `27.1_header_release_macos.png` for a full release.
 
 If you push more code before publishing, run the workflow again with the same choice. It builds the newer code and replaces the downloads in the draft, but leaves the notes alone. If only the build failed, you can select **Re-run failed jobs** instead.
 
